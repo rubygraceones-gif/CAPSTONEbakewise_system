@@ -6800,7 +6800,7 @@ async function submitScheduleProductionOrder() {
     return;
   }
 
-  const branchId = getDefaultBranchId();
+  const branchId = (store.getSelectedBranchId() !== 'all' ? parseInt(store.getSelectedBranchId()) : null) || getDefaultBranchId();
 
   try {
     const res = await fetch('/api/production', {
@@ -7226,6 +7226,7 @@ async function renderRepurposingAlerts(useCached = false) {
                   data-qty="${b.current_quantity}" 
                   data-unit="${escapeHtml(b.unit || 'pcs')}" 
                   data-recipe="${escapeHtml(b.repurpose_recipe)}" 
+                  data-branch="${b.branch_id || ''}" 
                   style="font-size: 0.74rem; padding: 4px 8px; background: linear-gradient(135deg, #0284c7, #0369a1); font-weight: 700; display: inline-flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap;">
                   <i data-lucide="refresh-cw" style="width: 12px; height: 12px;"></i> Repurpose
                 </button>
@@ -7308,7 +7309,8 @@ async function renderRepurposingAlerts(useCached = false) {
         const qty = parseInt(btn.getAttribute("data-qty") || 0);
         const unit = btn.getAttribute("data-unit") || 'pcs';
         const recipe = btn.getAttribute("data-recipe");
-        openCreateRepurposingModal(batchCode, pid, name, qty, unit, recipe);
+        const bIdAttr = btn.getAttribute("data-branch");
+        openCreateRepurposingModal(batchCode, pid, name, qty, unit, recipe, bIdAttr ? parseInt(bIdAttr) : null);
       });
     });
 
@@ -7636,10 +7638,13 @@ function closeRepurposeRecipeModal() {
 }
 window.closeRepurposeRecipeModal = closeRepurposeRecipeModal;
 
-function openCreateRepurposingModal(batchCode, productId, productName, availableQty, unit, targetRecipe) {
+function openCreateRepurposingModal(batchCode, productId, productName, availableQty, unit, targetRecipe, branchId = null) {
   const modal = document.getElementById("create-repurpose-modal");
   const overlay = document.getElementById("create-repurpose-overlay");
   if (!modal || !overlay) return;
+
+  const resolvedBranchId = branchId || (store.getSelectedBranchId() !== 'all' ? parseInt(store.getSelectedBranchId()) : null) || getDefaultBranchId();
+  modal.dataset.branchId = String(resolvedBranchId);
 
   document.getElementById("cr-batch-code").value = batchCode;
   document.getElementById("cr-product-id").value = productId;
@@ -7675,7 +7680,8 @@ async function submitCreateRepurposingProduction() {
   const recipe = document.getElementById("cr-recipe-name").textContent;
   const qty = parseInt(document.getElementById("cr-quantity-input").value) || 0;
   const baker = document.getElementById("cr-baker-input").value.trim() || 'Baker / Staff';
-  const branchId = getDefaultBranchId();
+  const modal = document.getElementById("create-repurpose-modal");
+  const branchId = (modal && modal.dataset.branchId) ? parseInt(modal.dataset.branchId) : getDefaultBranchId();
 
   if (!batchCode || !productId || qty <= 0) {
     showToast("Please provide a valid repurposing quantity.", "error");
@@ -7700,10 +7706,11 @@ async function submitCreateRepurposingProduction() {
       const data = await res.json();
       const savedCost = data.waste_prevented_cost || (qty * 15);
 
-      // Deduct inventory from local state
+      // Deduct inventory from local state (scoped to the repurposed branch)
       let rem = qty;
       store._inventory.forEach(item => {
-        if ((item.productId === productId || String(item.productId) === String(productId)) && rem > 0) {
+        const itemBranch = item.branchId != null ? parseInt(item.branchId) : parseInt(item.branch_id);
+        if ((item.productId === productId || String(item.productId) === String(productId)) && itemBranch === branchId && rem > 0) {
           const deduct = Math.min(item.stockLevel, rem);
           item.stockLevel -= deduct;
           rem -= deduct;
@@ -7785,7 +7792,7 @@ async function submitMarkBatchNotEligible() {
   const productId = document.getElementById("ne-product-id").value;
   const select = document.getElementById("ne-reason-select");
   const customInput = document.getElementById("ne-custom-reason-input");
-  const branchId = getDefaultBranchId();
+  const branchId = (store.getSelectedBranchId() !== 'all' ? parseInt(store.getSelectedBranchId()) : null) || getDefaultBranchId();
 
   let finalReason = select.value;
   if (finalReason === "Other") {
@@ -7826,7 +7833,7 @@ window.submitMarkBatchNotEligible = submitMarkBatchNotEligible;
 
 // Compatibility handler
 window.handleMarkAsRepurposed = async function(productId, productName, qty, recipe, batchId, branchId) {
-  openCreateRepurposingModal(batchId || `BAT-${productId}`, productId, productName, qty, 'pcs', recipe);
+  openCreateRepurposingModal(batchId || `BAT-${productId}`, productId, productName, qty, 'pcs', recipe, branchId ? parseInt(branchId) : null);
 };
 
 function populateShelfBreadTypeDropdown() {

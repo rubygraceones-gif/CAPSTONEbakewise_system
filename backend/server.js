@@ -104,7 +104,8 @@ const loginLimiter = rateLimit({
 
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 2000,
+  max: 20000,
+  skip: (req) => req.method === 'GET' && (req.path.startsWith('/forecast') || req.path === '/status' || req.path === '/sync'),
   message: { error: 'Too many requests from this IP, please try again later' }
 });
 
@@ -2559,7 +2560,7 @@ app.post('/api/repurpose', async (req, res) => {
         remainingToDeduct -= deduct;
 
         await queryDb(
-          "UPDATE bw_inventory SET stock_level = $1 WHERE id = $2",
+          "UPDATE bw_inventory SET stock_level = $1, status = CASE WHEN $1 <= 0 THEN 'Repurposed' ELSE status END WHERE id = $2",
           [newStock, row.id]
         );
       }
