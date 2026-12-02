@@ -5013,11 +5013,11 @@ async function refreshPosHistory() {
     if (selectedStatus && selectedStatus !== 'all') qParams.set('status', selectedStatus);
 
     const queryUrl = `/api/pos/transactions?${qParams.toString()}`;
-    const res = await fetch(queryUrl);
+    const res = await fetch(queryUrl, { cache: 'no-store' });
     const data = await res.json();
     let transactions = Array.isArray(data) ? data : (data && data.success && Array.isArray(data.transactions) ? data.transactions : []);
 
-    // Filter locally (strictly isolating branch sales for non-admins and filtering future dates)
+    // Filter locally (strictly isolating branch sales for non-admins)
     transactions = transactions.filter(tx => {
       const txBranchId = parseInt(tx.branch_id || tx.branchId || (store.getDefaultBranchId ? store.getDefaultBranchId() : 212));
       const matchBranch = isAdmin 
@@ -5025,8 +5025,6 @@ async function refreshPosHistory() {
         : (txBranchId === userBranchId);
 
       const txDateStr = getTxDateString(tx);
-      // Safeguard: Do not display fabricated future transactions beyond current system date (2026-11-01)
-      if (txDateStr && txDateStr > '2026-11-01') return false;
 
       const cashierStr = tx.cashier_name || tx.cashier || "";
       const matchSearch = !searchInput || 
@@ -9863,7 +9861,7 @@ async function downloadCustomReportPdf() {
     const startInput = document.getElementById("rep-filter-start");
     const endInput = document.getElementById("rep-filter-end");
     const startDate = (startInput && startInput.value) ? startInput.value : "2026-10-14";
-    const endDate = (endInput && endInput.value) ? endInput.value : "2026-11-13";
+    const endDate = (endInput && endInput.value) ? endInput.value : formatLocalDate(new Date());
 
     const branchIdStr = store.getSelectedBranchId();
     const branchId = branchIdStr === 'all' ? 'all' : parseInt(branchIdStr);
