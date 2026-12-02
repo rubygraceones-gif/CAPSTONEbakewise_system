@@ -215,6 +215,26 @@ function getDefaultBranchId() {
 }
 window.getDefaultBranchId = getDefaultBranchId;
 
+// --- BRANCH-SCOPED PRODUCT FILTER HELPER ---
+function getBranchScopedProducts(branchId = null) {
+  if (typeof store === 'undefined' || !store) return [];
+  const user = store.currentUser;
+  const isAdmin = !user || user.role === 'admin';
+  let effectiveBranch = branchId;
+  if (effectiveBranch == null) {
+    effectiveBranch = !isAdmin
+      ? (user.branch_id ? parseInt(user.branch_id) : store.getDefaultBranchId())
+      : store.getSelectedBranchId();
+  }
+  return (store.products || []).filter(p => {
+    if ((p.status || 'Active').toLowerCase() === 'inactive') return false;
+    if (!effectiveBranch || effectiveBranch === 'all') return true;
+    const pBranchId = p.branchId != null ? parseInt(p.branchId) : (p.branch_id != null ? parseInt(p.branch_id) : null);
+    return pBranchId === null || pBranchId === parseInt(effectiveBranch);
+  });
+}
+window.getBranchScopedProducts = getBranchScopedProducts;
+
 // --- SAFE DOM HTML SINK HELPER ---
 function setSafeHtml(target, htmlString) {
   if (!target) return;
@@ -2470,7 +2490,7 @@ window.syncRoleBranchField = syncRoleBranchField;
 function populateSelectDropdowns() {
   window.customComboboxes = window.customComboboxes || {};
 
-  const productItems = (store.products || []).map(p => ({ id: p.id, name: `${p.name} (${p.category})` }));
+  const productItems = getBranchScopedProducts().map(p => ({ id: p.id, name: `${p.name} (${p.category})` }));
   const branchItems = (store.branches || []).map(b => ({ id: b.id, name: b.name }));
   const branchFilterItems = [{ id: 'all', name: 'All Branches' }, ...(store.branches || []).map(b => ({ id: b.id, name: b.name }))];
 
@@ -3789,7 +3809,7 @@ async function renderDashboardStockPlanTable() {
   const branchIdStr = store.getSelectedBranchId();
   const branchId = branchIdStr === 'all' ? 'all' : parseInt(branchIdStr);
 
-  const rows = await Promise.all(store.products.map(async p => {
+  const rows = await Promise.all(getBranchScopedProducts(branchId).map(async p => {
     const inventoryItems = store.inventory.filter(i => 
       i.productId === p.id && (branchId === 'all' || i.branchId === branchId)
     );
@@ -3825,7 +3845,7 @@ async function renderDashboardStockPlanTable() {
 
   const insightEl = document.getElementById("insight-stock-plan");
   if (insightEl) {
-    const lowStockCount = store.products.filter(p => {
+    const lowStockCount = getBranchScopedProducts(branchId).filter(p => {
       const stock = store.inventory.filter(i => i.productId === p.id && (branchId === 'all' || i.branchId === branchId)).reduce((sum, i) => sum + i.stockLevel, 0);
       return stock < 10;
     }).length;
@@ -4237,14 +4257,11 @@ function renderPosProducts() {
 
   const searchText = (document.getElementById("pos-product-search")?.value || "").toLowerCase().trim();
 
-  const activePosBranch = (typeof getActivePosBranchId === 'function') ? getActivePosBranchId() : null;
-  const filtered = (store.products || []).filter(p => {
-    if ((p.status || 'Active').toLowerCase() === 'inactive') return false;
-    const pBranchId = p.branchId != null ? parseInt(p.branchId) : null;
-    const matchesBranch = !activePosBranch || pBranchId === null || pBranchId === parseInt(activePosBranch);
+  const activePosBranch = (typeof getPosEffectiveBranchId === 'function') ? getPosEffectiveBranchId() : null;
+  const filtered = getBranchScopedProducts(activePosBranch).filter(p => {
     const matchesCategory = activePosCategory === 'all' || (p.category && p.category.toLowerCase() === activePosCategory.toLowerCase());
     const matchesSearch = !searchText || p.name.toLowerCase().includes(searchText) || (p.category && p.category.toLowerCase().includes(searchText));
-    return matchesBranch && matchesCategory && matchesSearch;
+    return matchesCategory && matchesSearch;
   });
 
   if (filtered.length === 0) {
@@ -6293,10 +6310,11 @@ async function renderAIDemandForecastChart() {
   const ctx = canvas.getContext("2d");
   if (aiDemandChartInstance) aiDemandChartInstance.destroy();
 
-  const labels = (store.products || []).map(p => p.name.split(' (')[0]);
   const activeBranch = store.getSelectedBranchId();
+  const scopedForecastProds = getBranchScopedProducts(activeBranch);
+  const labels = scopedForecastProds.map(p => p.name.split(' (')[0]);
 
-  const aiResults = await Promise.all((store.products || []).map(p => getAIPredictedDemand(p.id, activeBranch)));
+  const aiResults = await Promise.all(scopedForecastProds.map(p => getAIPredictedDemand(p.id, activeBranch)));
   const historicalAvg = aiResults.map(r => r.historicalAvg);
   const predictedDemand = aiResults.map(r => r.demand);
 
@@ -6345,7 +6363,7 @@ async function renderDailyPredictionTable() {
   if (!tbody) return;
 
   const activeBranch = store.getSelectedBranchId();
-  const predictions = await Promise.all((store.products || []).map(async p => {
+  const predictions = await Promise.all(getBranchScopedProducts(activeBranch).map(async p => {
     const forecastRes = await getAIPredictedDemand(p.id, activeBranch);
     const histAvg = forecastRes.historicalAvg || 0;
     const forecast = forecastRes.demand;
@@ -7882,12 +7900,15 @@ window.handleMarkAsRepurposed = async function(productId, productName, qty, reci
 };
 
 function populateShelfBreadTypeDropdown() {
-  const bakedProducts = (store.products || []).filter(p => {
+  const seenNames = new Set();
+  const bakedProducts = getBranchScopedProducts().filter(p => {
     const cat = (p.category || '').toLowerCase();
     const name = (p.name || '').toLowerCase();
     if (cat.includes('drink') || cat.includes('beverage') || name.includes('coke') || name.includes('sprite') || name.includes('water')) {
       return false;
     }
+    if (seenNames.has(name)) return false;
+    seenNames.add(name);
     return true;
   });
 
