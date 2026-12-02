@@ -6882,7 +6882,7 @@ async function renderBakeRecommendations(useCached = false) {
               <i data-lucide="eye" style="width: 13px; height: 13px;"></i>
             </button>
             ${(r.status === 'Produce Now' || r.status === 'Low Stock' || r.status === 'Insufficient Data') ? `
-              <button type="button" class="btn-primary btn-rec-schedule-prod" data-pid="${escapeHtml(r.productId)}" data-qty="${r.recommended > 0 ? r.recommended : 20}" data-unit="${escapeHtml(r.unit)}" data-name="${escapeHtml(r.productName)}" data-cat="${escapeHtml(r.category)}" style="font-size: 0.76rem; padding: 5px 10px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap;">
+              <button type="button" class="btn-primary btn-rec-schedule-prod" data-pid="${escapeHtml(r.productId)}" data-qty="${r.recommended > 0 ? r.recommended : 20}" data-unit="${escapeHtml(r.unit)}" data-name="${escapeHtml(r.productName)}" data-cat="${escapeHtml(r.category)}" style="width: auto; height: 30px; font-size: 0.76rem; padding: 0 10px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap;">
                 <i data-lucide="calendar-plus" style="width: 13px; height: 13px;"></i> Schedule
               </button>
             ` : (r.status === 'Production Scheduled') ? `
@@ -7460,14 +7460,14 @@ async function renderRepurposingAlerts(useCached = false) {
               ${escapeHtml(b.reason)}
             </div>
           </td>
-          <td style="text-align: right;">
-            <div style="display: flex; gap: 4px; justify-content: flex-end; align-items: center; flex-wrap: wrap;">
-              <button type="button" class="btn-secondary btn-repurpose-view-batch" data-batch="${escapeHtml(b.batch_code)}" title="View Batch Details" style="padding: 4px 6px; font-size: 0.74rem; cursor: pointer;">
-                <i data-lucide="layers" style="width: 12px; height: 12px;"></i>
+          <td style="text-align: right; white-space: nowrap;">
+            <div style="display: inline-flex; gap: 6px; justify-content: flex-end; align-items: center; flex-wrap: nowrap;">
+              <button type="button" class="btn-secondary btn-repurpose-view-batch" data-batch="${escapeHtml(b.batch_code)}" title="View Batch Details" style="width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 0.74rem; cursor: pointer; flex-shrink: 0;">
+                <i data-lucide="layers" style="width: 14px; height: 14px;"></i>
               </button>
               ${(b.repurpose_recipe && b.repurpose_recipe !== 'N/A' && !b.repurpose_recipe.includes('Disposal')) ? `
-                <button type="button" class="btn-secondary btn-repurpose-view-recipe" data-recipe="${escapeHtml(b.repurpose_recipe)}" title="View Approved Recipe" style="padding: 4px 6px; font-size: 0.74rem; cursor: pointer;">
-                  <i data-lucide="book-open" style="width: 12px; height: 12px;"></i>
+                <button type="button" class="btn-secondary btn-repurpose-view-recipe" data-recipe="${escapeHtml(b.repurpose_recipe)}" title="View Approved Recipe" style="width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 0.74rem; cursor: pointer; flex-shrink: 0;">
+                  <i data-lucide="book-open" style="width: 14px; height: 14px;"></i>
                 </button>
               ` : ''}
               ${b.is_repurposable ? `
@@ -7479,14 +7479,14 @@ async function renderRepurposingAlerts(useCached = false) {
                   data-unit="${escapeHtml(b.unit || 'pcs')}" 
                   data-recipe="${escapeHtml(b.repurpose_recipe)}" 
                   data-branch="${b.branch_id || ''}" 
-                  style="font-size: 0.74rem; padding: 4px 8px; background: linear-gradient(135deg, #0284c7, #0369a1); font-weight: 700; display: inline-flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap;">
-                  <i data-lucide="refresh-cw" style="width: 12px; height: 12px;"></i> Repurpose
+                  style="width: auto; height: 30px; font-size: 0.76rem; padding: 0 12px; border-radius: 6px; background: linear-gradient(135deg, #0284c7, #0369a1); font-weight: 700; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; flex-shrink: 0;">
+                  <i data-lucide="refresh-cw" style="width: 13px; height: 13px;"></i> Repurpose
                 </button>
-                <button type="button" class="btn-secondary btn-repurpose-not-eligible" data-batch="${escapeHtml(b.batch_code)}" data-pid="${escapeHtml(b.product_id)}" title="Disqualify" style="font-size: 0.74rem; padding: 4px 6px; color: var(--color-error); border-color: #fecaca; cursor: pointer;">
-                  <i data-lucide="slash" style="width: 12px; height: 12px;"></i>
+                <button type="button" class="btn-secondary btn-repurpose-not-eligible" data-batch="${escapeHtml(b.batch_code)}" data-pid="${escapeHtml(b.product_id)}" title="Mark Not Eligible" style="width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 0.74rem; color: var(--color-error); border-color: #fecaca; cursor: pointer; flex-shrink: 0;">
+                  <i data-lucide="slash" style="width: 14px; height: 14px;"></i>
                 </button>
               ` : `
-                <span style="font-size: 0.72rem; color: var(--text-muted); padding: 2px 4px;">Prohibited</span>
+                <span style="font-size: 0.72rem; color: var(--text-muted); padding: 2px 6px; white-space: nowrap;">Prohibited</span>
               `}
             </div>
           </td>
