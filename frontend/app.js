@@ -507,7 +507,8 @@ class BakeWiseStore {
   }
 
   async syncWithBackend() {
-    this.isBackendOnline = false;
+    if (this._syncInFlight) return this._syncInFlight;
+    this._syncInFlight = (async () => {
     const activeBranch = this.getSelectedBranchId();
     const queryStr = (activeBranch && activeBranch !== 'all') ? `?branch_id=${activeBranch}` : '';
 
@@ -663,6 +664,8 @@ class BakeWiseStore {
 
       if (statusRes.status === 'fulfilled' && statusRes.value.ok) {
         this.isBackendOnline = true;
+      } else {
+        this.isBackendOnline = false;
       }
 
       if (prodRes.status === 'fulfilled' && prodRes.value.ok) {
@@ -759,8 +762,13 @@ class BakeWiseStore {
 
       this.commitAll();
     } catch (err) {
+      this.isBackendOnline = false;
       console.error("Parallel sync error:", err);
     }
+    })().finally(() => {
+      this._syncInFlight = null;
+    });
+    return this._syncInFlight;
   }
 
   setSelectedBranchId(val) {
@@ -1252,58 +1260,60 @@ class BakeWiseStore {
     const parsedLat = parseFloat(latitude) || 7.25;
     const parsedLng = parseFloat(longitude) || 125.68;
 
-    if (this.isBackendOnline) {
-      try {
-        const res = await fetch('/api/branches', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: name.trim(), latitude: parsedLat, longitude: parsedLng, address: address.trim(), store_hours, contact_no })
-        });
-        if (res.ok) {
-          const newBr = await res.json();
-          const existingIdx = this.branches.findIndex(b => b.id === newBr.id);
-          if (existingIdx >= 0) {
-            this.branches[existingIdx] = newBr;
-          } else {
-            this.branches.push(newBr);
-          }
-          this.save("bakewise_v2_branches", this.branches);
-          this.logActivity(`Registered new branch: ${name}`);
-          return true;
+    try {
+      const res = await fetch('/api/branches', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(),
+          latitude: parsedLat,
+          longitude: parsedLng,
+          address: address.trim(),
+          store_hours,
+          contact_no: String(contact_no || '').trim()
+        })
+      });
+      if (res.ok) {
+        this.isBackendOnline = true;
+        const newBr = await res.json();
+        const existingIdx = this.branches.findIndex(b => String(b.id) === String(newBr.id));
+        if (existingIdx >= 0) {
+          this.branches[existingIdx] = newBr;
         } else {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || "Failed to register branch in database.");
+          this.branches.push(newBr);
         }
-      } catch (e) {
-        console.error("Backend branch registration error:", e);
-        throw e;
+        this.save("bakewise_v2_branches", this.branches);
+        this.logActivity(`Registered new branch: ${name}`);
+        return true;
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Failed to register branch in database (HTTP ${res.status}).`);
       }
+    } catch (e) {
+      console.error("Backend branch registration error:", e);
+      throw e;
     }
-
-    const newBr = { id: Date.now(), name: name.trim(), latitude: parsedLat, longitude: parsedLng, address: address.trim(), store_hours, contact_no, status: 'Active' };
-    this.branches.push(newBr);
-    this.save("bakewise_v2_branches", this.branches);
-    this.logActivity(`Added new branch (local): ${name}`);
-    return true;
   }
 
   async updateBranch(id, name, latitude, longitude, address, store_hours, contact_no, status) {
-    const parsedLat = parseFloat(latitude);
-    const parsedLng = parseFloat(longitude);
+    const parsedLat = parseFloat(latitude) || 7.25;
+    const parsedLng = parseFloat(longitude) || 125.68;
     const bId = parseInt(id);
 
-    if (this.isBackendOnline) {
-      try {
-        const res = await fetch(`/api/branches/${bId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, latitude: parsedLat, longitude: parsedLng, address, store_hours, contact_no, status })
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || "Failed to update branch.");
-        }
-      } catch (e) { console.error(e); }
+    try {
+      const res = await fetch(`/api/branches/${bId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, latitude: parsedLat, longitude: parsedLng, address, store_hours, contact_no, status })
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Failed to update branch (HTTP ${res.status}).`);
+      }
+      this.isBackendOnline = true;
+    } catch (e) {
+      console.error("Backend branch update error:", e);
+      throw e;
     }
 
     const br = this.branches.find(b => b.id === bId);
@@ -1328,17 +1338,16 @@ class BakeWiseStore {
   async deleteBranch(id) {
     const branchIdStr = id.toString();
 
-    if (this.isBackendOnline) {
-      try {
-        const res = await fetch(`/api/branches/${id}`, { method: 'DELETE' });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || `Server deletion failed (${res.status})`);
-        }
-      } catch (e) {
-        console.error("Backend branch delete failed:", e);
-        throw e;
+    try {
+      const res = await fetch(`/api/branches/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Server deletion failed (${res.status})`);
       }
+      this.isBackendOnline = true;
+    } catch (e) {
+      console.error("Backend branch delete failed:", e);
+      throw e;
     }
 
     // 1. Remove branch itself from local memory
@@ -2780,6 +2789,8 @@ function setupFormSubmissions() {
         if (success) {
           showToast(`Branch "${name}" successfully registered in database.`, "success");
           branchForm.reset();
+          const cb24 = document.getElementById("br-24hours-checkbox");
+          if (cb24) cb24.dispatchEvent(new Event("change"));
           if (typeof populateSelectDropdowns === 'function') populateSelectDropdowns();
           await refreshAdminBranchesPane();
         } else {
@@ -8418,12 +8429,14 @@ async function refreshAdminBranchesPane() {
   bindContactNumberSanitizer("edit-br-contact");
   const tbody = document.getElementById("admin-branches-tbody");
 
-  if (store.isBackendOnline) {
-    try {
-      const res = await fetch('/api/branches');
-      if (res.ok) { store.branches = await res.json(); store.save("bakewise_v2_branches", store.branches); }
-    } catch (e) { console.error("Error fetching branches:", e); }
-  }
+  try {
+    const res = await fetch('/api/branches', { cache: 'no-store' });
+    if (res.ok) {
+      store.isBackendOnline = true;
+      store.branches = await res.json();
+      store.save("bakewise_v2_branches", store.branches);
+    }
+  } catch (e) { console.error("Error fetching branches:", e); }
 
   // Dynamic Network KPI Updates
   const totalBranchesCount = (store.branches || []).length;

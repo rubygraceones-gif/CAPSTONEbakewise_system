@@ -119,25 +119,7 @@ async function runAutoSeeder(queryDb, force = false) {
   }
 
   const lasangId = parseInt(bLasang.id);
-  console.log(`Sole Active Target Branch: Lasang (ID: ${lasangId})`);
-
-  // Permanently remove Tibungco branch and all records/accounts belonging to other branches
-  try {
-    await queryDb("DELETE FROM bw_branches WHERE LOWER(name) LIKE '%tibungco%'");
-    await queryDb("DELETE FROM bw_users WHERE (branch_id IS NOT NULL AND branch_id != $1) OR LOWER(email) IN ('roberto.gomez@bakewise.com', 'lorna.villanueva@bakewise.com', 'arnel.mendoza@bakewise.com', 'patricia.dizon@bakewise.com', 'kristine.ramos@bakewise.com')", [lasangId]);
-    await queryDb("DELETE FROM bw_pos_transaction_items WHERE transaction_id IN (SELECT id FROM bw_pos_transactions WHERE branch_id != $1)", [lasangId]);
-    await queryDb("DELETE FROM bw_pos_transactions WHERE branch_id != $1", [lasangId]);
-    await queryDb("DELETE FROM bw_sales WHERE branch_id != $1", [lasangId]);
-    await queryDb("DELETE FROM bw_inventory WHERE branch_id != $1", [lasangId]);
-    await queryDb("DELETE FROM bw_production WHERE branch_id != $1", [lasangId]);
-    await queryDb("DELETE FROM bw_waste WHERE branch_id != $1", [lasangId]);
-    await queryDb("DELETE FROM bw_inventory_batches WHERE branch_id != $1", [lasangId]);
-    await queryDb("DELETE FROM bw_inventory_movements WHERE branch_id != $1", [lasangId]);
-    await queryDb("DELETE FROM bw_repurpose_logs WHERE branch_id != $1", [lasangId]);
-    await queryDb("DELETE FROM bw_branch_products WHERE branch_id != $1", [lasangId]);
-  } catch (e) {
-    console.warn("Notice: Tibungco cleanup in seeder:", e.message);
-  }
+  console.log(`Primary Seed Target Branch: Lasang (ID: ${lasangId}) — all user-registered branches preserved.`);
 
   // Helper batch insert
   async function batchInsert(table, columns, rows, chunkSize = 100) {
@@ -249,16 +231,16 @@ async function runAutoSeeder(queryDb, force = false) {
 
     console.log(`Successfully seeded ${invRows.length} batch inventory records for Lasang across Oct 14 - Nov 1.`);
 
-    // Protect future dates: update future production records to Scheduled (planned only, actual = 0)
+    // Protect seeded future dates for Lasang only (Nov 2 - Nov 13): keep scheduled only
     try {
-      await queryDb("UPDATE bw_production SET status = 'Scheduled', actual = 0 WHERE date > '2026-11-01'");
+      await queryDb("UPDATE bw_production SET status = 'Scheduled', actual = 0 WHERE branch_id = $1 AND date > '2026-11-01' AND date <= '2026-11-13'", [lId]);
     } catch (eFutProd) { console.warn("Future production schedule notice:", eFutProd.message); }
 
-    // Protect future dates: clean up future sales (Nov 2 - Nov 13) so no false sales appear in official reports
+    // Protect seeded future dates for Lasang only (Nov 2 - Nov 13)
     try {
-      await queryDb("DELETE FROM bw_pos_transaction_items WHERE transaction_id IN (SELECT id FROM bw_pos_transactions WHERE date > '2026-11-01')");
-      await queryDb("DELETE FROM bw_pos_transactions WHERE date > '2026-11-01'");
-      await queryDb("DELETE FROM bw_sales WHERE date > '2026-11-01'");
+      await queryDb("DELETE FROM bw_pos_transaction_items WHERE transaction_id IN (SELECT id FROM bw_pos_transactions WHERE branch_id = $1 AND date > '2026-11-01' AND date <= '2026-11-13')", [lId]);
+      await queryDb("DELETE FROM bw_pos_transactions WHERE branch_id = $1 AND date > '2026-11-01' AND date <= '2026-11-13'", [lId]);
+      await queryDb("DELETE FROM bw_sales WHERE branch_id = $1 AND date > '2026-11-01' AND date <= '2026-11-13'", [lId]);
     } catch (eFutSales) { console.warn("Future sales cleanup notice:", eFutSales.message); }
   }
 

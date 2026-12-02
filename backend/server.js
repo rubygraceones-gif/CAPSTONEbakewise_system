@@ -1005,15 +1005,15 @@ async function initializePgSchema() {
 }
 
 
-// Auto-heal orphaned branch IDs pointing to deleted branches and synchronize financial totals
+// Auto-heal baseline records on server startup without deleting user-registered branches or new operational data
 async function healOrphanedBranchRecords() {
   try {
-    // 0. Ensure EXACTLY 1 sole branch exists: Lasang
+    // 0. Ensure default Lasang branch exists if bw_branches is empty
     let allBr = await queryDb("SELECT id, name FROM bw_branches");
     let brRows = allBr.rows || [];
     let bLasang = brRows.find(b => b.name && b.name.toLowerCase().includes('lasang'));
 
-    if (!bLasang) {
+    if (!bLasang && brRows.length === 0) {
       try {
         await queryDb(
           "INSERT INTO bw_branches (name, latitude, longitude, address, store_hours, contact_no, status) VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -1028,19 +1028,7 @@ async function healOrphanedBranchRecords() {
 
     const lasangId = parseInt(bLasang.id);
 
-    // 1. Permanently remove Tibungco branch if previously registered
-    try {
-      await queryDb(`DELETE FROM bw_branches WHERE LOWER(name) LIKE '%tibungco%'`);
-    } catch (e) { console.warn("Notice: Tibungco branch deletion:", e.message); }
-
-    // 2. Permanently remove old Tibungco demo staff accounts
-    try {
-      await queryDb(
-        `DELETE FROM bw_users WHERE LOWER(email) IN ('roberto.gomez@bakewise.com', 'lorna.villanueva@bakewise.com', 'arnel.mendoza@bakewise.com', 'patricia.dizon@bakewise.com', 'kristine.ramos@bakewise.com')`
-      );
-    } catch (e) { console.warn("Notice: Tibungco users deletion:", e.message); }
-
-    // 3. Ensure exactly one Catalina Kato account is registered in bw_users as Sales Staff for Lasang (remove duplicates)
+    // 1. Ensure Catalina Kato account is registered in bw_users as Sales Staff for Lasang
     try {
       await queryDb("DELETE FROM bw_users WHERE email = 'catalinekato@bakewise.com' OR (name = 'Catalina Kato' AND id != 86 AND email != 'catalina.kato@bakewise.com')");
       const catalinaHash = bcrypt.hashSync('password123', 10);
@@ -1059,51 +1047,12 @@ async function healOrphanedBranchRecords() {
       }
     } catch (e) { console.warn("Notice: Catalina Kato deduplication:", e.message); }
 
-    // 4. Thorough clean up of obsolete Tibungco records, old simulation B193 transactions, Kristine Ramos accounts, and future completed sales
-    try {
-      await queryDb(`DELETE FROM bw_pos_transaction_items WHERE transaction_id IN (
-        SELECT id FROM bw_pos_transactions 
-        WHERE branch_id != $1 
-           OR LOWER(cashier) LIKE '%kristine%' 
-           OR date > '2026-11-01' 
-           OR transaction_number LIKE '%B193%' 
-           OR transaction_number LIKE 'SIM-%'
-      )`, [lasangId]);
-
-      await queryDb(`DELETE FROM bw_pos_transactions 
-        WHERE branch_id != $1 
-           OR LOWER(cashier) LIKE '%kristine%' 
-           OR date > '2026-11-01' 
-           OR transaction_number LIKE '%B193%' 
-           OR transaction_number LIKE 'SIM-%'`, [lasangId]);
-
-      await queryDb(`DELETE FROM bw_sales 
-        WHERE branch_id != $1 
-           OR LOWER(cashier) LIKE '%kristine%' 
-           OR date > '2026-11-01'`, [lasangId]);
-
-      await queryDb(`DELETE FROM bw_branches WHERE LOWER(name) LIKE '%tibungco%'`);
-      await queryDb(`DELETE FROM bw_users WHERE LOWER(email) LIKE '%kristine.ramos%' OR LOWER(name) LIKE '%kristine%'`);
-      
-      // Ensure future production orders are scheduled only (planned only, actual = 0)
-      await queryDb(`UPDATE bw_production SET status = 'Scheduled', actual = 0 WHERE date > '2026-11-01'`);
-
-      // Ensure no future inventory records exist in bw_inventory
-      await queryDb(`DELETE FROM bw_inventory WHERE production_date > '2026-11-01'`);
-    } catch (e) { console.warn("Notice: Tibungco/future sales cleanup:", e.message); }
-
-    // 5. Ensure Catalina Kato is the Cashier across all Lasang POS transactions & sales records
-    try {
-      await queryDb(`UPDATE bw_pos_transactions SET cashier = 'Catalina Kato' WHERE branch_id = $1`, [lasangId]);
-      await queryDb(`UPDATE bw_sales SET cashier = 'Catalina Kato' WHERE branch_id = $1`, [lasangId]);
-    } catch (e) { console.warn("Notice: set cashier Catalina Kato:", e.message); }
-
-    // 6. Remove legacy duplicate test product 'p11' ('pandesal')
+    // 2. Remove legacy duplicate test product 'p11' ('pandesal')
     try {
       await queryDb(`DELETE FROM bw_products WHERE id = 'p11' OR (LOWER(name) = 'pandesal' AND id != 'p1')`);
     } catch (e) { console.warn("Notice: p11 cleanup:", e.message); }
 
-    // 6B. Ensure Coke (Beverages / Drinks) is registered as Global product in bw_products and assigned Lasang inventory
+    // 3. Ensure Coke (Beverages / Drinks) is registered as Global product in bw_products and assigned Lasang inventory
     try {
       try {
         await queryDb(`
@@ -1130,15 +1079,13 @@ async function healOrphanedBranchRecords() {
       }
     } catch (e) { console.warn("Notice: Coke catalog registration:", e.message); }
 
-    // 7. Synchronize bw_waste cost to standard product unit costs
+    // 4. Synchronize bw_waste cost to standard product unit costs
     try {
       await queryDb(`UPDATE bw_waste SET cost = 25.00 WHERE product_id = 'p1' AND cost = 50.00`);
       await queryDb(`UPDATE bw_waste SET cost = 18.00 WHERE product_id = 'p2' AND cost = 36.00`);
     } catch (e) { console.warn("Notice: waste cost sync:", e.message); }
 
-    // 8. Inventory batch preservation: Preserve all historical and active batches for full traceability (never collapse)
-
-    // 9. Normalize SIM-POS- to POS- transaction numbers
+    // 5. Normalize SIM-POS- to POS- transaction numbers
     try {
       await queryDb(`
         UPDATE bw_pos_transactions
@@ -1147,9 +1094,7 @@ async function healOrphanedBranchRecords() {
       `);
     } catch (e) { console.warn("Notice: transaction number normalization:", e.message); }
 
-    // 10. Multi-day varied timestamps preserved (no static overwrite)
-
-    // 11. Verify full transaction population for Lasang (target: 4,750 completed sales across 19 historical days, Oct 14 - Nov 1, 250/day, Cashier: Catalina Kato)
+    // 6. Verify initial historical transaction population for Lasang (Oct 14 - Nov 1)
     try {
       const countRes = await queryDb(
         "SELECT COUNT(*) as count FROM bw_pos_transactions WHERE branch_id = $1 AND date >= '2026-10-14' AND date <= '2026-11-01' AND cashier = 'Catalina Kato'",
@@ -1163,19 +1108,8 @@ async function healOrphanedBranchRecords() {
       );
       const invCount = parseInt(invCountRes.rows[0]?.count || 0);
 
-      // Check if timestamps are already varied across days (sample tx 1 and 250 on 10-14 vs 10-15)
-      const sampleTxs = await queryDb(
-        "SELECT date, created_at FROM bw_pos_transactions WHERE transaction_number LIKE '%-001' AND date IN ('2026-10-14', '2026-10-15') ORDER BY date ASC"
-      );
-      const timesDiffer = (sampleTxs.rows && sampleTxs.rows.length >= 2 && String(sampleTxs.rows[0].created_at).slice(-8) !== String(sampleTxs.rows[1].created_at).slice(-8));
-
-      const sampleTxs250 = await queryDb(
-        "SELECT date, created_at FROM bw_pos_transactions WHERE transaction_number LIKE '%-250' AND date IN ('2026-10-14', '2026-10-15') ORDER BY date ASC"
-      );
-      const timesDiffer250 = (sampleTxs250.rows && sampleTxs250.rows.length >= 2 && String(sampleTxs250.rows[0].created_at).slice(-8) !== String(sampleTxs250.rows[1].created_at).slice(-8));
-      
-      if (totalCount < 4750 || invCount < 150 || !timesDiffer || !timesDiffer250) {
-        console.log(`[DATA HEALING] Reseeding with varied daily timestamps and rich batches for Lasang (Cashier: Catalina Kato)...`);
+      if (totalCount < 4750 || invCount < 150) {
+        console.log(`[DATA HEALING] Reseeding initial historical records for Lasang (preserving all registered branches)...`);
         runAutoSeeder(queryDb, true).catch(err => console.error("Auto-seeder run error:", err.message));
       }
     } catch (e) { console.warn("Notice: transaction count verification:", e.message); }
@@ -1335,7 +1269,6 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
 
 // --- UNIFIED HIGH-SPEED BATCH SYNC API ---
 app.get('/api/sync', async (req, res) => {
-  await healOrphanedBranchRecords();
   const { branch_id } = req.query;
   const bId = (branch_id && branch_id !== 'all') ? parseInt(branch_id) : null;
 
