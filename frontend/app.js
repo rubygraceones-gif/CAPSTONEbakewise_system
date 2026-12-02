@@ -3532,17 +3532,32 @@ let dashSalesChartInstance = null;
 let dashBranchesChartInstance = null;
 let aiDemandChartInstance = null;
 
-function getFreshnessIndex(productionDateStr, expiryDateStr) {
+function getFreshnessIndex(productionDateStr, expiryDateStr, productionTimeStr = null, expiryTimeStr = null) {
   const now = new Date();
-  const start = parseDateTime(productionDateStr);
-  const end = parseDateTime(expiryDateStr);
+  const cleanProdDate = productionDateStr ? String(productionDateStr).split('T')[0].split(' ')[0] : '';
+  const cleanExpDate = expiryDateStr ? String(expiryDateStr).split('T')[0].split(' ')[0] : '';
+
+  const prodInput = (productionTimeStr && cleanProdDate && !String(productionDateStr).includes(':'))
+    ? `${cleanProdDate} ${productionTimeStr}`
+    : productionDateStr;
+  const expInput = (expiryTimeStr && cleanExpDate && !String(expiryDateStr).includes(':'))
+    ? `${cleanExpDate} ${expiryTimeStr}`
+    : expiryDateStr;
+
+  const start = parseDateTime(prodInput);
+  const end = parseDateTime(expInput);
 
   const totalSpan = end.getTime() - start.getTime();
   const elapsed = now.getTime() - start.getTime();
 
   if (totalSpan <= 0) return 0;
-  const percentage = Math.round(((totalSpan - elapsed) / totalSpan) * 100);
-  return Math.max(0, Math.min(100, percentage));
+  if (elapsed <= 0) return 100;
+  if (elapsed >= totalSpan) return 0;
+
+  // Use Math.floor on remaining freshness so even 1+ hour elapsed accurately reflects >= 1% degradation
+  const remainingPct = ((totalSpan - elapsed) / totalSpan) * 100;
+  const percentage = Math.min(99, Math.floor(remainingPct));
+  return Math.max(0, percentage);
 }
 
 // 1. DASHBOARD REFRESHER
@@ -3579,7 +3594,7 @@ function refreshDashboard() {
   let expiryCount = 0;
   store.inventory.forEach(item => {
     if (branchId !== 'all' && (item.branchId != null ? item.branchId : item.branch_id) != branchId) return;
-    const fIndex = getFreshnessIndex(item.productionDate, item.expiryDate);
+    const fIndex = getFreshnessIndex(item.productionDate, item.expiryDate, item.productionTime || item.production_time, item.expiryTime || item.expiry_time);
     if (fIndex <= 30 && item.stockLevel > 0) expiryCount++;
   });
   document.getElementById("dash-expiry-value").textContent = `${expiryCount} items`;
@@ -4054,7 +4069,7 @@ function renderRealtimeAlerts() {
     if (item.stockLevel > 0) {
       const p = store.products.find(x => x.id === item.productId);
       if (!p) return;
-      const fIndex = getFreshnessIndex(item.productionDate, item.expiryDate);
+      const fIndex = getFreshnessIndex(item.productionDate, item.expiryDate, item.productionTime || item.production_time, item.expiryTime || item.expiry_time);
       const b = store.branches.find(x => x.id === item.branchId) || { name: "Main Branch" };
 
       if (fIndex === 0) {
@@ -4091,7 +4106,8 @@ function renderRealtimeAlerts() {
   }
 
   setSafeHtml(tbody, alertItems.map(a => {
-    const expFormatted = formatDateTimeDisplay(a.item.expiryDate);
+    const expWithTime = a.item.expiryTime ? `${String(a.item.expiryDate).split('T')[0]} ${a.item.expiryTime}` : a.item.expiryDate;
+    const expFormatted = formatDateTimeDisplay(expWithTime);
     const cost = a.product.cost || 10;
     
     let actionBtnHtml = '';
@@ -5769,7 +5785,7 @@ function refreshInventoryPane() {
     if (dateVal && prodStr !== dateVal && !prodStr.startsWith(dateVal)) return false;
     if (expiryVal && expStr !== expiryVal && !expStr.startsWith(expiryVal)) return false;
 
-    const fIndex = getFreshnessIndex(item.productionDate, item.expiryDate);
+    const fIndex = getFreshnessIndex(item.productionDate, item.expiryDate, item.productionTime || item.production_time, item.expiryTime || item.expiry_time);
     let shelfStatus = 'Fresh';
     if (fIndex === 0) shelfStatus = 'Expired';
     else if (fIndex <= 30) shelfStatus = 'Near Expiry';
@@ -5797,7 +5813,7 @@ function refreshInventoryPane() {
     const pName = p ? p.name : (item.productId || item.product_id);
     const pCategory = p ? p.category : 'Bread';
 
-    const fIndex = getFreshnessIndex(item.productionDate, item.expiryDate);
+    const fIndex = getFreshnessIndex(item.productionDate, item.expiryDate, item.productionTime || item.production_time, item.expiryTime || item.expiry_time);
     const degradation = 100 - fIndex;
     let statusClass = "success";
     let statusText = "Fresh";
