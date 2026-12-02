@@ -4987,9 +4987,13 @@ async function refreshPosHistory() {
   if (branchSelect) {
     if (isAdmin) {
       branchSelect.disabled = false;
-      if (branchSelect.options.length <= 1) {
+      if (branchSelect.options.length !== ((store.branches || []).length + 1)) {
+        const prevB = branchSelect.value || 'all';
         setSafeHtml(branchSelect, '<option value="all">All Branches</option>' + 
           store.branches.map(b => `<option value="${b.id}">${b.name}</option>`).join(''));
+        if (prevB && Array.from(branchSelect.options).some(o => o.value === prevB)) {
+          branchSelect.value = prevB;
+        }
       }
     } else {
       const userBranchObj = store.branches.find(b => parseInt(b.id) === userBranchId);
@@ -5015,6 +5019,7 @@ async function refreshPosHistory() {
     if (selectedDate) qParams.set('date', selectedDate);
     if (selectedPayment && selectedPayment !== 'all') qParams.set('payment_method', selectedPayment);
     if (selectedStatus && selectedStatus !== 'all') qParams.set('status', selectedStatus);
+    qParams.set('limit', '5000');
 
     const queryUrl = `/api/pos/transactions?${qParams.toString()}`;
     const res = await fetch(queryUrl, { cache: 'no-store' });
@@ -5041,6 +5046,46 @@ async function refreshPosHistory() {
       const matchDate = !selectedDate || (txDateStr === selectedDate || txDateStr.startsWith(selectedDate));
       return matchBranch && matchSearch && matchPayment && matchStatus && matchDate;
     });
+
+    // Update date-responsive POS Sales KPI cards
+    const isVoidedFilter = selectedStatus.toLowerCase() === 'voided';
+    const countedTxs = isVoidedFilter
+      ? transactions
+      : transactions.filter(tx => (tx.status || 'Completed').toLowerCase() !== 'voided');
+
+    const totalSalesRevenue = countedTxs.reduce((sum, tx) => sum + (parseFloat(tx.total) || 0), 0);
+    const totalTxCount = countedTxs.length;
+    const totalUnitsSold = countedTxs.reduce((sum, tx) => {
+      if (tx.items && tx.items.length > 0) {
+        return sum + tx.items.reduce((s, i) => s + (parseInt(i.quantity) || 0), 0);
+      }
+      return sum + (parseInt(tx.items_count) || 0);
+    }, 0);
+    const avgOrderValue = totalTxCount > 0 ? (totalSalesRevenue / totalTxCount) : 0;
+
+    let dateDisplayLabel = 'All Dates';
+    if (selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
+      const [y, m, d] = selectedDate.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      dateDisplayLabel = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    }
+    const branchDisplayLabel = effectiveBranchId === 'all'
+      ? 'All Branches'
+      : ((store.branches || []).find(b => parseInt(b.id) === parseInt(effectiveBranchId))?.name || `Branch ${effectiveBranchId}`);
+
+    const kpiSalesEl = document.getElementById("pos-kpi-total-sales");
+    const kpiDateLabelEl = document.getElementById("pos-kpi-date-label");
+    const kpiTxEl = document.getElementById("pos-kpi-tx-count");
+    const kpiTxSubEl = document.getElementById("pos-kpi-tx-subtext");
+    const kpiUnitsEl = document.getElementById("pos-kpi-units-sold");
+    const kpiAvgEl = document.getElementById("pos-kpi-avg-order");
+
+    if (kpiSalesEl) kpiSalesEl.textContent = `₱${totalSalesRevenue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (kpiDateLabelEl) kpiDateLabelEl.textContent = `${dateDisplayLabel} • ${branchDisplayLabel}`;
+    if (kpiTxEl) kpiTxEl.textContent = totalTxCount.toLocaleString('en-US');
+    if (kpiTxSubEl) kpiTxSubEl.textContent = isVoidedFilter ? 'Voided POS orders' : `Completed orders (${dateDisplayLabel})`;
+    if (kpiUnitsEl) kpiUnitsEl.textContent = totalUnitsSold.toLocaleString('en-US');
+    if (kpiAvgEl) kpiAvgEl.textContent = `₱${avgOrderValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
     if (transactions.length === 0) {
       setSafeHtml(tbody, `

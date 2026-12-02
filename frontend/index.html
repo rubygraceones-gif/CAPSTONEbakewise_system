@@ -1003,6 +1003,53 @@
 
           <!-- TAB 2: SALES HISTORY INTERFACE -->
           <div id="pos-view-history" class="pos-tab-content" style="display: none;">
+            <!-- Date-Responsive POS Sales Summary KPI Cards -->
+            <div class="summary-cards-grid" style="margin-bottom: 20px;">
+              <div class="summary-card sales static-kpi-card">
+                <div class="card-icon-container">
+                  <i data-lucide="banknote" style="width: 24px; height: 24px;"></i>
+                </div>
+                <div class="card-stats">
+                  <span class="stats-label">Total Sales</span>
+                  <span class="stats-value" id="pos-kpi-total-sales">₱0.00</span>
+                  <span class="stats-trend up" style="color: var(--color-success);" id="pos-kpi-date-label">All Dates • All Branches</span>
+                </div>
+              </div>
+
+              <div class="summary-card inventory static-kpi-card">
+                <div class="card-icon-container">
+                  <i data-lucide="receipt" style="width: 24px; height: 24px;"></i>
+                </div>
+                <div class="card-stats">
+                  <span class="stats-label">Transactions</span>
+                  <span class="stats-value" id="pos-kpi-tx-count">0</span>
+                  <span class="stats-trend up" style="color: var(--text-secondary);" id="pos-kpi-tx-subtext">Completed POS orders</span>
+                </div>
+              </div>
+
+              <div class="summary-card expiry static-kpi-card">
+                <div class="card-icon-container">
+                  <i data-lucide="shopping-bag" style="width: 24px; height: 24px;"></i>
+                </div>
+                <div class="card-stats">
+                  <span class="stats-label">Total Units Sold</span>
+                  <span class="stats-value" id="pos-kpi-units-sold">0</span>
+                  <span class="stats-trend up" style="color: var(--text-secondary);" id="pos-kpi-units-subtext">Items checked out</span>
+                </div>
+              </div>
+
+              <div class="summary-card waste static-kpi-card">
+                <div class="card-icon-container">
+                  <i data-lucide="trending-up" style="width: 24px; height: 24px;"></i>
+                </div>
+                <div class="card-stats">
+                  <span class="stats-label">Average Sale</span>
+                  <span class="stats-value" id="pos-kpi-avg-order">₱0.00</span>
+                  <span class="stats-trend up" style="color: var(--color-success);" id="pos-kpi-avg-subtext">Per completed order</span>
+                </div>
+              </div>
+            </div>
+
             <div class="panel-card">
               <div class="panel-card-header"
                 style="justify-content: space-between; flex-wrap: wrap; gap: 15px; align-items: center;">
@@ -1050,6 +1097,12 @@
                     style="font-size: 0.85rem; font-weight: 600; color: var(--text-secondary);">Date:</label>
                   <input type="date" id="pos-history-date" class="form-input"
                     style="padding: 6px 12px; font-size: 0.85rem;">
+                  <button type="button" class="btn-secondary" id="btn-pos-date-today"
+                    onclick="document.getElementById('pos-history-date').value = formatLocalDate(new Date()); refreshPosHistory();"
+                    style="padding: 6px 10px; font-size: 0.78rem; cursor: pointer; white-space: nowrap;">Today</button>
+                  <button type="button" class="btn-secondary" id="btn-pos-date-clear"
+                    onclick="document.getElementById('pos-history-date').value = ''; refreshPosHistory();"
+                    style="padding: 6px 10px; font-size: 0.78rem; cursor: pointer; white-space: nowrap;">All Dates</button>
                 </div>
               </div>
 
@@ -2932,7 +2985,7 @@
   <script src="assets/vendor/jspdf.plugin.autotable.min.js"></script>
 
   <!-- Main JavaScript App Logic -->
-  <script src="app.js?v=54"></script>
+  <script src="app.js?v=55"></script>
 </body>
 
 </html>
