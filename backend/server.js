@@ -1055,14 +1055,19 @@ async function healOrphanedBranchRecords() {
       await queryDb(`DELETE FROM bw_products WHERE id = 'p11'`);
     } catch (e) { console.warn("Notice: p11 cleanup:", e.message); }
 
-    // 3. Normalize SIM-POS- to POS- transaction numbers
+    // 3. Normalize SIM-POS- to POS- transaction numbers and enforce Cash-only payment records
     try {
       await queryDb(`
         UPDATE bw_pos_transactions
         SET transaction_number = REPLACE(transaction_number, 'SIM-POS-', 'POS-')
         WHERE transaction_number LIKE 'SIM-POS-%'
       `);
-    } catch (e) { console.warn("Notice: transaction number normalization:", e.message); }
+      await queryDb(`
+        UPDATE bw_pos_transactions
+        SET payment_method = 'Cash'
+        WHERE payment_method IS NULL OR payment_method != 'Cash'
+      `);
+    } catch (e) { console.warn("Notice: transaction normalization:", e.message); }
   } catch (err) {
     console.warn("Notice: branch record alignment:", err.message);
   }

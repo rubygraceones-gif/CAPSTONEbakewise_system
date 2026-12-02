@@ -2535,9 +2535,10 @@ function populateSelectDropdowns() {
   });
 
   initCombobox("pos-history-payment", {
-    icon: "credit-card",
-    placeholder: "Search payment...",
-    items: [{ id: 'all', name: 'All Payment Methods' }, { id: 'Cash', name: 'Cash' }, { id: 'GCash', name: 'GCash' }, { id: 'Credit Card', name: 'Credit Card' }],
+    icon: "banknote",
+    placeholder: "Payment method...",
+    items: [{ id: 'Cash', name: 'Cash' }],
+    defaultValue: 'Cash',
     onChange: refreshPosHistory
   });
 

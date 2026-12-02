@@ -258,19 +258,10 @@ async function runTibungcoSeeder(queryDb) {
       const total = subtotal;
       totalRevenue += total;
 
-      const payRoll = rng();
-      let payMethod = 'Cash';
-      let tender = total;
-      let change = 0.00;
-      if (payRoll > 0.72) {
-        payMethod = 'GCash';
-      } else if (payRoll > 0.60) {
-        payMethod = 'Credit Card';
-      } else {
-        const bills = [50, 100, 200, 500, 1000];
-        tender = bills.find(b => b >= total) || Math.ceil(total / 100) * 100;
-        change = Math.round((tender - total) * 100) / 100;
-      }
+      const payMethod = 'Cash';
+      const bills = [50, 100, 200, 500, 1000];
+      const tender = bills.find(b => b >= total) || Math.ceil(total / 100) * 100;
+      const change = Math.round((tender - total) * 100) / 100;
 
       dayTxBatch.push({
         transaction_number: txNum,
