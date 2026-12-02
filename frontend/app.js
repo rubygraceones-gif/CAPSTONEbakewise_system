@@ -4237,10 +4237,13 @@ function renderPosProducts() {
 
   const searchText = (document.getElementById("pos-product-search")?.value || "").toLowerCase().trim();
 
+  const activePosBranch = (typeof getActivePosBranchId === 'function') ? getActivePosBranchId() : null;
   const filtered = (store.products || []).filter(p => {
+    const pBranchId = p.branchId != null ? parseInt(p.branchId) : null;
+    const matchesBranch = !activePosBranch || pBranchId === null || pBranchId === parseInt(activePosBranch);
     const matchesCategory = activePosCategory === 'all' || (p.category && p.category.toLowerCase() === activePosCategory.toLowerCase());
     const matchesSearch = !searchText || p.name.toLowerCase().includes(searchText) || (p.category && p.category.toLowerCase().includes(searchText));
-    return matchesCategory && matchesSearch;
+    return matchesBranch && matchesCategory && matchesSearch;
   });
 
   if (filtered.length === 0) {
@@ -5597,10 +5600,14 @@ function refreshInventoryPane() {
   const expiryFilterEl = document.getElementById("inventory-expiry-filter");
   const statusFilterEl = document.getElementById("inventory-status-filter");
 
-  if (branchFilterEl && branchFilterEl.options.length <= 1) {
+  if (branchFilterEl && branchFilterEl.options.length !== ((store.branches || []).length + 1)) {
+    const prevVal = branchFilterEl.value || 'all';
     const branches = store.branches || [];
     branchFilterEl.innerHTML = `<option value="all">All Branches</option>` + 
       branches.map(b => `<option value="${b.id}">${b.name}</option>`).join('');
+    if (prevVal && Array.from(branchFilterEl.options).some(o => o.value === prevVal)) {
+      branchFilterEl.value = prevVal;
+    }
 
     if (store.currentUser && store.currentUser.role !== 'admin') {
       branchFilterEl.value = store.currentUser.branch_id || store.currentUser.branchId || 'all';
@@ -7883,10 +7890,14 @@ function refreshProductsPane() {
     });
   }
 
-  if (branchFilterEl && branchFilterEl.options.length <= 1) {
+  if (branchFilterEl && branchFilterEl.options.length !== ((store.branches || []).length + 1)) {
+    const prevVal = branchFilterEl.value || 'all';
     const branches = store.branches || [];
     branchFilterEl.innerHTML = `<option value="all">All Branches</option>` + 
       branches.map(b => `<option value="${b.id}">${b.name}</option>`).join('');
+    if (prevVal && Array.from(branchFilterEl.options).some(o => o.value === prevVal)) {
+      branchFilterEl.value = prevVal;
+    }
 
     if (store.currentUser && store.currentUser.role !== 'admin') {
       branchFilterEl.value = store.currentUser.branch_id || store.currentUser.branchId || 'all';

@@ -17,6 +17,7 @@ const jwt = require('jsonwebtoken');
 const apicache = require('apicache');
 require('dotenv').config();
 const { runAutoSeeder, generateDayTimes, DATES } = require('./auto_seeder');
+const { runTibungcoSeeder } = require('./tibungco_seeder');
 
 // Helper to get current date, time, and full timestamp in Philippine Standard Time (Asia/Manila, UTC+8)
 function getPhilippineNow() {
@@ -1201,6 +1202,19 @@ app.all('/api/admin/apply-varied-timestamps', async (req, res) => {
     res.json({ success: true, updatedDaysCount: updatedDays.length, sampleDays: updatedDays.slice(0, 5) });
   } catch (err) {
     console.error('[TIMESTAMP UPDATE ERROR]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 1C. TIBUNGCO BRANCH SEEDER ENDPOINT (36 Rose Bakeshop products, Nov 3 - Dec 1, 2026)
+app.post('/api/admin/seed-tibungco', async (req, res) => {
+  try {
+    console.log(`[ADMIN SEED TIBUNGCO] Starting Tibungco branch seeding on driver: ${activeDbDriver}...`);
+    const result = await runTibungcoSeeder(queryDb);
+    if (typeof clearApiCache === 'function') clearApiCache();
+    res.json(result);
+  } catch (err) {
+    console.error('[ADMIN SEED TIBUNGCO ERROR]', err);
     res.status(500).json({ success: false, error: err.message });
   }
 });
