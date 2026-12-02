@@ -4057,8 +4057,9 @@ function renderRealtimeAlerts() {
         <i data-lucide="trash-2" style="width: 12px; height: 12px; margin-right: 4px;"></i> Log to Waste
       </button>`;
     } else {
-      actionBtnHtml = `<button class="btn-primary" onclick="handleMarkAsRepurposed('${a.product.id}', '${a.product.name.replace(/'/g, "\\'")}', ${a.item.stockLevel}, '${(a.product.repurposeRecipe || 'Repurpose').replace(/'/g, "\\'")}')" style="padding: 4px 10px; font-size: 0.75rem; background: linear-gradient(135deg, #0284c7, #0369a1); border: none; border-radius: 4px; font-weight: 600;">
-        <i data-lucide="refresh-cw" style="width: 12px; height: 12px; margin-right: 4px;"></i> Repurpose
+      const safeBatchId = String(a.item.batchId || a.item.batch_id || '').replace(/'/g, "\\'");
+      actionBtnHtml = `<button class="btn-primary" onclick="handleMarkAsRepurposed('${a.product.id}', '${a.product.name.replace(/'/g, "\\'")}', ${a.item.stockLevel}, '${(a.product.repurposeRecipe || 'Repurpose').replace(/'/g, "\\'")}', '${safeBatchId}', ${a.item.branchId})" style="width: auto; padding: 5px 12px; font-size: 0.76rem; background: linear-gradient(135deg, #0284c7, #0369a1); border: none; border-radius: 6px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap;">
+        <i data-lucide="refresh-cw" style="width: 12px; height: 12px;"></i> Repurpose
       </button>`;
     }
 
@@ -7958,16 +7959,28 @@ async function submitCreateRepurposingProduction() {
       const data = await res.json();
       const savedCost = data.waste_prevented_cost || (qty * 15);
 
-      // Deduct inventory from local state (scoped to the repurposed branch)
+      // Deduct inventory from local state (exact batch first, then FIFO oldest expiry first — matching backend)
       let rem = qty;
-      store._inventory.forEach(item => {
-        const itemBranch = item.branchId != null ? parseInt(item.branchId) : parseInt(item.branch_id);
-        if ((item.productId === productId || String(item.productId) === String(productId)) && itemBranch === branchId && rem > 0) {
-          const deduct = Math.min(item.stockLevel, rem);
-          item.stockLevel -= deduct;
-          rem -= deduct;
-          if (item.stockLevel <= 0) item.status = "Repurposed";
-        }
+      const matchingInv = (store._inventory || [])
+        .filter(item => {
+          const itemBranch = item.branchId != null ? parseInt(item.branchId) : parseInt(item.branch_id);
+          return (item.productId === productId || String(item.productId) === String(productId)) && itemBranch === branchId && (parseInt(item.stockLevel) || 0) > 0;
+        })
+        .sort((a, b) => {
+          const aBatch = String(a.batchId || a.batch_id || '');
+          const bBatch = String(b.batchId || b.batch_id || '');
+          if (aBatch === batchCode && bBatch !== batchCode) return -1;
+          if (bBatch === batchCode && aBatch !== batchCode) return 1;
+          return String(a.expiryDate || a.expiry_date || '9999-12-31').localeCompare(String(b.expiryDate || b.expiry_date || '9999-12-31'));
+        });
+
+      matchingInv.forEach(item => {
+        if (rem <= 0) return;
+        const deduct = Math.min(item.stockLevel, rem);
+        item.stockLevel -= deduct;
+        item.stock_level = item.stockLevel;
+        rem -= deduct;
+        if (item.stockLevel <= 0) item.status = "Repurposed";
       });
       store.save("bakewise_v2_inventory", store._inventory);
 
@@ -7989,13 +8002,19 @@ async function submitCreateRepurposingProduction() {
       showToast(`Batch ${batchCode} (${qty} pcs) successfully converted into "${recipe}". Prevented waste value: ₱${savedCost.toFixed(2)}`, "success");
       closeCreateRepurposeModal();
 
-      // Refresh relevant UI panes
-      await renderRepurposingAlerts();
-      await renderBakeRecommendations();
-      if (typeof refreshProductionPane === 'function') refreshProductionPane();
-      if (typeof refreshInventoryPane === 'function') refreshInventoryPane();
+      // Refresh relevant UI panes immediately, then re-sync with live DB
       if (typeof refreshDashboard === 'function') refreshDashboard();
+      if (typeof renderRealtimeAlerts === 'function') renderRealtimeAlerts();
+      if (typeof refreshInventoryPane === 'function') refreshInventoryPane();
+      if (typeof refreshProductionPane === 'function') refreshProductionPane();
       if (typeof refreshWastePane === 'function') refreshWastePane();
+      await renderRepurposingAlerts(false);
+      await renderBakeRecommendations(false);
+      if (typeof store.syncWithBackend === 'function') {
+        await store.syncWithBackend();
+        if (typeof refreshDashboard === 'function') refreshDashboard();
+        if (typeof renderRealtimeAlerts === 'function') renderRealtimeAlerts();
+      }
     } else {
       const errData = await res.json().catch(() => ({}));
       showToast(`Repurposing rejected: ${errData.error || res.statusText}`, "error");

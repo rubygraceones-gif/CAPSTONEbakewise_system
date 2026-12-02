@@ -2549,10 +2549,10 @@ app.post('/api/repurpose', async (req, res) => {
 
     const altPid = String(product_id).startsWith('p') ? String(product_id).substring(1) : `p${product_id}`;
     
-    // Deduct stock from matching inventory items for this product
+    // Deduct stock from matching inventory items (exact batch_id first, then FIFO earliest expiry)
     const invRes = await queryDb(
-      "SELECT id, stock_level FROM bw_inventory WHERE (product_id = $1 OR product_id = $2) AND branch_id = $3 AND stock_level > 0 ORDER BY expiry_date ASC, id ASC",
-      [String(product_id), String(altPid), bId]
+      "SELECT id, stock_level FROM bw_inventory WHERE (product_id = $1 OR product_id = $2) AND branch_id = $3 AND stock_level > 0 ORDER BY CASE WHEN batch_id = $4 THEN 0 ELSE 1 END, expiry_date ASC, id ASC",
+      [String(product_id), String(altPid), bId, bIdStr]
     );
 
     let remainingToDeduct = qtyNum;
