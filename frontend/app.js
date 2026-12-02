@@ -6012,7 +6012,8 @@ async function refreshAIAnalyticsPane() {
         btn.style.background = "var(--primary-color)";
         btn.style.color = "white";
         currentRepurposeFilter = btn.getAttribute("data-filter") || 'all';
-        renderRepurposingAlerts();
+        repurposeCurrentPage = 1;
+        renderRepurposingAlerts(true);
       });
     }
   });
@@ -6412,12 +6413,15 @@ async function render7DayProjectionTable() {
 let recsCurrentPage = 1;
 const RECS_PER_PAGE = 5;
 
-async function renderBakeRecommendations() {
+async function renderBakeRecommendations(useCached = false) {
   const container = document.getElementById("ai-recs-container");
   if (!container) return;
-  container.replaceChildren();
 
   try {
+    let recs = [];
+    if (useCached && Array.isArray(window._lastProductionRecs) && window._lastProductionRecs.length > 0) {
+      recs = window._lastProductionRecs;
+    } else {
     const activeBranch = (store.getSelectedBranchId() === 'all') ? getDefaultBranchId() : store.getSelectedBranchId();
     const now = new Date();
     const todayStr = now.toISOString().split('T')[0];
@@ -6577,8 +6581,9 @@ async function renderBakeRecommendations() {
       }
     });
 
-    const recs = await Promise.all(recsPromises);
+    recs = await Promise.all(recsPromises);
     window._lastProductionRecs = recs;
+    }
 
     // Pagination calculations
     const totalPages = Math.ceil(recs.length / RECS_PER_PAGE) || 1;
@@ -6677,14 +6682,14 @@ async function renderBakeRecommendations() {
 
     setSafeHtml(container, tableHtml);
 
-    // Attach pagination events
+    // Attach pagination events (instant in-place render without hiding table)
     const prevBtn = document.getElementById("btn-recs-prev-page");
     if (prevBtn && recsCurrentPage > 1) {
-      prevBtn.onclick = () => { recsCurrentPage--; renderBakeRecommendations(); };
+      prevBtn.onclick = () => { recsCurrentPage--; renderBakeRecommendations(true); };
     }
     const nextBtn = document.getElementById("btn-recs-next-page");
     if (nextBtn && recsCurrentPage < totalPages) {
-      nextBtn.onclick = () => { recsCurrentPage++; renderBakeRecommendations(); };
+      nextBtn.onclick = () => { recsCurrentPage++; renderBakeRecommendations(true); };
     }
 
     // Attach button click events
@@ -6934,12 +6939,15 @@ let currentRepurposeFilter = 'all';
 let repurposeCurrentPage = 1;
 const REPURPOSE_PER_PAGE = 5;
 
-async function renderRepurposingAlerts() {
+async function renderRepurposingAlerts(useCached = false) {
   const container = document.getElementById("ai-repurpose-container");
   if (!container) return;
-  container.replaceChildren();
 
   try {
+    let evaluatedBatches = [];
+    if (useCached && Array.isArray(window._lastEvaluatedBatches) && window._lastEvaluatedBatches.length > 0) {
+      evaluatedBatches = window._lastEvaluatedBatches;
+    } else {
     const activeBranch = (store.getSelectedBranchId() === 'all') ? getDefaultBranchId() : store.getSelectedBranchId();
     let batches = [];
 
@@ -7020,7 +7028,7 @@ async function renderRepurposingAlerts() {
     const now = new Date();
 
     // Evaluate Food Safety Eligibility Rules for every batch individually
-    const evaluatedBatches = batches.map(batch => {
+    evaluatedBatches = batches.map(batch => {
       const p = (store.products || []).find(x => x.id === batch.product_id || x.id === `p${batch.product_id}` || `p${x.id}` === batch.product_id);
       const pName = batch.product_name || (p ? p.name : batch.product_id);
       const category = (batch.category || (p ? p.category : '')).toLowerCase();
@@ -7132,6 +7140,7 @@ async function renderRepurposingAlerts() {
     });
 
     window._lastEvaluatedBatches = evaluatedBatches;
+    }
 
     // Filter based on active category filter tab
     let filteredBatches = evaluatedBatches;
@@ -7268,14 +7277,14 @@ async function renderRepurposingAlerts() {
 
     setSafeHtml(container, tableHtml);
 
-    // Attach pagination events
+    // Attach pagination events (instant in-place render without hiding table)
     const prevBtn = document.getElementById("btn-repurpose-prev-page");
     if (prevBtn && repurposeCurrentPage > 1) {
-      prevBtn.onclick = () => { repurposeCurrentPage--; renderRepurposingAlerts(); };
+      prevBtn.onclick = () => { repurposeCurrentPage--; renderRepurposingAlerts(true); };
     }
     const nextBtn = document.getElementById("btn-repurpose-next-page");
     if (nextBtn && repurposeCurrentPage < totalPages) {
-      nextBtn.onclick = () => { repurposeCurrentPage++; renderRepurposingAlerts(); };
+      nextBtn.onclick = () => { repurposeCurrentPage++; renderRepurposingAlerts(true); };
     }
 
     // Attach click handlers
