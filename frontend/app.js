@@ -6364,38 +6364,111 @@ async function renderDailyPredictionTable() {
   if (!tbody) return;
 
   const activeBranch = store.getSelectedBranchId();
+  window._demandTrendDetails = {};
+
   const predictions = await Promise.all(getBranchScopedProducts(activeBranch).map(async p => {
     const forecastRes = await getAIPredictedDemand(p.id, activeBranch);
     const histAvg = forecastRes.historicalAvg || 0;
     const forecast = forecastRes.demand;
     const unit = p.unit || forecastRes.unit || 'pcs';
     const total7 = forecastRes.sevenDayTotal || forecast;
+    const dataPoints = forecastRes.dataPoints || 0;
+    const confidence = forecastRes.confidence || 'Medium';
+    const reliability = forecastRes.reliabilityScore || forecastRes.reliability_score || '';
+    const dataPeriod = forecastRes.dataPeriod || forecastRes.data_period || `${dataPoints} recorded sales days`;
 
     // Calculate Demand Trend dynamically comparing tomorrow's forecast with historical daily average
-    let trendBadge = '';
-    const hasSufficientData = !forecastRes.isFallback && forecastRes.confidence !== "Insufficient historical data" && (forecastRes.dataPoints >= 3) && histAvg > 0;
+    let trendKey = 'INSUFFICIENT';
+    let trendLabel = '○ INSUFFICIENT DATA';
+    let badgeBg = 'rgba(0, 0, 0, 0.05)';
+    let badgeColor = 'var(--text-secondary)';
+    let badgeBorder = 'var(--border-color)';
+    let diffFromAvg = 0;
+    let pctDiff = 0;
+    let summaryReason = '';
+    let actionAdvice = '';
+
+    const hasSufficientData = !forecastRes.isFallback && forecastRes.confidence !== "Insufficient historical data" && (dataPoints >= 3) && histAvg > 0;
+    const tomorrowDate = new Date();
+    tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+    const tomorrowDayName = tomorrowDate.toLocaleDateString('en-US', { weekday: 'long' });
 
     if (!hasSufficientData) {
-      // INSUFFICIENT DATA: Not enough reliable sales history (< 3 distinct sales days)
-      trendBadge = `<span class="badge" style="background: rgba(0, 0, 0, 0.05); color: var(--text-secondary); font-weight: 600; font-size: 0.76rem; padding: 4px 10px; border-radius: 9999px; border: 1px solid var(--border-color); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;" title="Not enough reliable sales history to determine trend (requires minimum 3 completed sales days)">○ INSUFFICIENT DATA</span>`;
+      trendKey = 'INSUFFICIENT';
+      trendLabel = '○ INSUFFICIENT DATA';
+      summaryReason = `Only ${dataPoints} completed sales day(s) are currently recorded for ${p.name} in this branch. BakeWise requires at least 3 distinct historical sales days to compute a statistically reliable Random Forest demand trend.`;
+      actionAdvice = `Record at least 3 days of POS sales for ${p.name} so the AI engine can generate an accurate demand trend. A safe category baseline (${forecast} ${unit}) is currently shown.`;
     } else {
-      const diffFromAvg = forecast - histAvg;
-      const pctDiff = (diffFromAvg / histAvg) * 100;
+      diffFromAvg = forecast - histAvg;
+      pctDiff = (diffFromAvg / histAvg) * 100;
+      const diffSign = diffFromAvg >= 0 ? '+' : '';
+      const pctSign = pctDiff >= 0 ? '+' : '';
 
       if (pctDiff >= 30) {
-        // HIGH DEMAND: Strong increase (forecast is at least 30% above historical average)
-        trendBadge = `<span class="badge" style="background: #dcfce7; color: #166534; font-weight: 700; font-size: 0.78rem; padding: 4px 10px; border-radius: 9999px; border: 1px solid rgba(22, 101, 52, 0.25); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;" title="${diffFromAvg >= 0 ? '+' : ''}${diffFromAvg.toFixed(1)} ${unit} (${pctDiff >= 0 ? '+' : ''}${pctDiff.toFixed(0)}% vs avg)">▲ HIGH DEMAND</span>`;
+        trendKey = 'HIGH';
+        trendLabel = '▲ HIGH DEMAND';
+        badgeBg = '#dcfce7';
+        badgeColor = '#166534';
+        badgeBorder = 'rgba(22, 101, 52, 0.30)';
+        summaryReason = `The AI model predicts ${forecast} ${unit} for tomorrow (${tomorrowDayName}), which is ${diffSign}${diffFromAvg.toFixed(1)} ${unit} (${pctSign}${pctDiff.toFixed(0)}%) higher than the historical daily average of ${histAvg} ${unit}/day across ${dataPoints} sales days. Because the forecast exceeds the +30% threshold, it is classified as HIGH DEMAND — driven by strong recent sales velocity and ${tomorrowDayName} buying patterns.`;
+        actionAdvice = `Increase morning baking output and verify ingredient availability for ${p.name} to prevent mid-day stockouts and capture peak customer demand.`;
       } else if (pctDiff >= 10) {
-        // MODERATE DEMAND: Demand is above normal baseline (10% to less than 30% above historical average)
-        trendBadge = `<span class="badge" style="background: #ffedd5; color: #c2410c; font-weight: 700; font-size: 0.78rem; padding: 4px 10px; border-radius: 9999px; border: 1px solid rgba(194, 65, 12, 0.25); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;" title="${diffFromAvg >= 0 ? '+' : ''}${diffFromAvg.toFixed(1)} ${unit} (${pctDiff >= 0 ? '+' : ''}${pctDiff.toFixed(0)}% vs avg)">↗ MODERATE DEMAND</span>`;
+        trendKey = 'MODERATE';
+        trendLabel = '↗ MODERATE DEMAND';
+        badgeBg = '#ffedd5';
+        badgeColor = '#c2410c';
+        badgeBorder = 'rgba(194, 65, 12, 0.30)';
+        summaryReason = `The AI model predicts ${forecast} ${unit} for tomorrow (${tomorrowDayName}), which is ${diffSign}${diffFromAvg.toFixed(1)} ${unit} (${pctSign}${pctDiff.toFixed(0)}%) above the historical daily average of ${histAvg} ${unit}/day across ${dataPoints} sales days. Falling in the +10% to +29% range above baseline places it in MODERATE DEMAND, indicating healthy upward customer interest.`;
+        actionAdvice = `Bake slightly above your standard daily batch for ${p.name} with a small safety buffer while monitoring afternoon sell-through.`;
       } else if (pctDiff >= -10) {
-        // STABLE DEMAND: Relatively consistent (within 10% above or below historical average)
-        trendBadge = `<span class="badge" style="background: #e0f2fe; color: #0369a1; font-weight: 700; font-size: 0.78rem; padding: 4px 10px; border-radius: 9999px; border: 1px solid rgba(3, 105, 161, 0.25); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;" title="${diffFromAvg >= 0 ? '+' : ''}${diffFromAvg.toFixed(1)} ${unit} (${pctDiff >= 0 ? '+' : ''}${pctDiff.toFixed(0)}% vs avg)">▬ STABLE DEMAND</span>`;
+        trendKey = 'STABLE';
+        trendLabel = '▬ STABLE DEMAND';
+        badgeBg = '#e0f2fe';
+        badgeColor = '#0369a1';
+        badgeBorder = 'rgba(3, 105, 161, 0.30)';
+        summaryReason = `The AI model predicts ${forecast} ${unit} for tomorrow (${tomorrowDayName}), differing by only ${diffSign}${diffFromAvg.toFixed(1)} ${unit} (${pctSign}${pctDiff.toFixed(0)}%) from the historical daily average of ${histAvg} ${unit}/day across ${dataPoints} sales days. Because variance stays within ±10% of the baseline, it is classified as STABLE DEMAND — reflecting consistent, predictable customer purchasing.`;
+        actionAdvice = `Maintain your regular daily baking schedule for ${p.name}. Current sales velocity is steady with low risk of overbaking or stockout.`;
       } else {
-        // LOW DEMAND: Below normal baseline (more than 10% below historical average)
-        trendBadge = `<span class="badge" style="background: #fee2e2; color: #991b1b; font-weight: 700; font-size: 0.78rem; padding: 4px 10px; border-radius: 9999px; border: 1px solid rgba(153, 27, 27, 0.25); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;" title="${diffFromAvg.toFixed(1)} ${unit} (${pctDiff.toFixed(0)}% vs avg)">▼ LOW DEMAND</span>`;
+        trendKey = 'LOW';
+        trendLabel = '▼ LOW DEMAND';
+        badgeBg = '#fee2e2';
+        badgeColor = '#991b1b';
+        badgeBorder = 'rgba(153, 27, 27, 0.30)';
+        summaryReason = `The AI model predicts ${forecast} ${unit} for tomorrow (${tomorrowDayName}), which is ${diffFromAvg.toFixed(1)} ${unit} (${pctDiff.toFixed(0)}%) below the historical daily average of ${histAvg} ${unit}/day across ${dataPoints} sales days. Because the forecast drops more than 10% below baseline, it is classified as LOW DEMAND — driven by slower ${tomorrowDayName} foot traffic or softer recent sales.`;
+        actionAdvice = `Scale back baking volume for ${p.name} to match the lower predicted demand and prioritize FIFO selling of existing batches to prevent bread waste.`;
       }
     }
+
+    window._demandTrendDetails[String(p.id)] = {
+      productId: String(p.id),
+      productName: p.name,
+      category: p.category || 'General',
+      unit,
+      histAvg,
+      forecast,
+      total7,
+      diffFromAvg,
+      pctDiff,
+      hasSufficientData,
+      dataPoints,
+      dataPeriod,
+      confidence,
+      reliability,
+      tomorrowDayName,
+      trendKey,
+      trendLabel,
+      badgeBg,
+      badgeColor,
+      badgeBorder,
+      summaryReason,
+      actionAdvice
+    };
+
+    const tooltipText = hasSufficientData
+      ? `${diffFromAvg >= 0 ? '+' : ''}${diffFromAvg.toFixed(1)} ${unit} (${pctDiff >= 0 ? '+' : ''}${pctDiff.toFixed(0)}% vs avg) — Click for full AI explanation`
+      : 'Click to see why insufficient data is shown';
+
+    const trendBadge = `<button type="button" class="badge btn-demand-trend-info" data-pid="${escapeHtml(p.id)}" onclick="openDemandTrendModal('${escapeHtml(p.id)}')" style="background: ${badgeBg}; color: ${badgeColor}; font-weight: 700; font-size: 0.78rem; padding: 5px 11px; border-radius: 9999px; border: 1px solid ${badgeBorder}; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer;" title="${escapeHtml(tooltipText)}"><span>${trendLabel}</span><i data-lucide="info" style="width: 12px; height: 12px; opacity: 0.8;"></i></button>`;
 
     return `
       <tr>
@@ -6411,6 +6484,7 @@ async function renderDailyPredictionTable() {
   }));
 
   setSafeHtml(tbody, predictions.join(''));
+  if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons({ root: tbody });
 
   // Update Last Updated Timestamp display
   const timeElem = document.getElementById("forecast-timestamp-text");
@@ -6420,6 +6494,120 @@ async function renderDailyPredictionTable() {
       now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
   }
 }
+
+function closeDemandTrendModal() {
+  const modal = document.getElementById("demand-trend-detail-modal");
+  const overlay = document.getElementById("demand-trend-detail-overlay");
+  if (modal) modal.style.display = "none";
+  if (overlay) overlay.style.display = "none";
+}
+window.closeDemandTrendModal = closeDemandTrendModal;
+
+function openDemandTrendModal(productId) {
+  const info = window._demandTrendDetails && window._demandTrendDetails[String(productId)];
+  if (!info) return;
+
+  let overlay = document.getElementById("demand-trend-detail-overlay");
+  let modal = document.getElementById("demand-trend-detail-modal");
+
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "demand-trend-detail-overlay";
+    overlay.style.cssText = "position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(3px); z-index: 9998; display: none;";
+    overlay.addEventListener("click", closeDemandTrendModal);
+    document.body.appendChild(overlay);
+  }
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "demand-trend-detail-modal";
+    modal.style.cssText = "position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(560px, 92vw); max-height: 90vh; overflow-y: auto; background: var(--card-bg, #ffffff); color: var(--text-primary, #1f2937); border: 1px solid var(--border-color, #e5e7eb); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.25); z-index: 9999; padding: 24px; display: none;";
+    document.body.appendChild(modal);
+  }
+
+  const diffSign = info.diffFromAvg >= 0 ? '+' : '';
+  const pctSign = info.pctDiff >= 0 ? '+' : '';
+  const varianceText = info.hasSufficientData
+    ? `${diffSign}${info.diffFromAvg.toFixed(1)} ${info.unit} (${pctSign}${info.pctDiff.toFixed(1)}% vs avg)`
+    : 'N/A (< 3 sales days)';
+
+  const tiers = [
+    { key: 'HIGH', label: '▲ HIGH DEMAND', rule: '≥ +30% above historical daily average', bg: '#dcfce7', color: '#166534' },
+    { key: 'MODERATE', label: '↗ MODERATE DEMAND', rule: '+10% to +29% above historical daily average', bg: '#ffedd5', color: '#c2410c' },
+    { key: 'STABLE', label: '▬ STABLE DEMAND', rule: 'Within -10% to +9% of historical daily average', bg: '#e0f2fe', color: '#0369a1' },
+    { key: 'LOW', label: '▼ LOW DEMAND', rule: 'More than 10% below historical daily average', bg: '#fee2e2', color: '#991b1b' }
+  ];
+
+  const tierRows = tiers.map(t => {
+    const active = t.key === info.trendKey;
+    return `
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: ${active ? t.bg : 'transparent'}; border: 1px solid ${active ? t.color : 'var(--border-color, #e5e7eb)'}; opacity: ${active ? '1' : '0.72'};">
+        <span style="font-weight: 800; font-size: 0.75rem; color: ${t.color}; white-space: nowrap;">${t.label}</span>
+        <span style="font-size: 0.78rem; color: ${active ? t.color : 'var(--text-secondary)'}; font-weight: ${active ? '700' : '500'}; text-align: right;">${t.rule}</span>
+      </div>
+    `;
+  }).join('');
+
+  setSafeHtml(modal, `
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px;">
+      <div>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <h3 style="margin: 0; font-size: 1.15rem; font-weight: 800; color: var(--text-primary);">${escapeHtml(info.productName)}</h3>
+          <span class="badge category-badge" style="font-size: 0.72rem;">${escapeHtml(info.category)}</span>
+        </div>
+        <div style="margin-top: 8px;">
+          <span class="badge" style="background: ${info.badgeBg}; color: ${info.badgeColor}; border: 1px solid ${info.badgeBorder}; font-weight: 800; font-size: 0.8rem; padding: 5px 12px; border-radius: 9999px;">
+            ${info.trendLabel}
+          </span>
+          <span style="font-size: 0.8rem; color: var(--text-secondary); margin-left: 8px; font-weight: 600;">${escapeHtml(varianceText)}</span>
+        </div>
+      </div>
+      <button type="button" onclick="closeDemandTrendModal()" aria-label="Close" style="background: var(--bg-secondary, #f3f4f6); border: 1px solid var(--border-color, #e5e7eb); border-radius: 8px; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text-secondary); font-size: 1.1rem; font-weight: 700;">&times;</button>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px;">
+      <div style="background: var(--bg-secondary, #f8fafc); border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; padding: 12px; text-align: center;">
+        <div style="font-size: 0.72rem; color: var(--text-secondary); font-weight: 600;">Historical Daily Avg</div>
+        <div style="font-size: 1.05rem; font-weight: 800; color: var(--text-primary); margin-top: 4px;">${info.histAvg} ${escapeHtml(info.unit)}</div>
+        <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">${info.dataPoints} sales days</div>
+      </div>
+      <div style="background: var(--bg-secondary, #f8fafc); border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; padding: 12px; text-align: center;">
+        <div style="font-size: 0.72rem; color: var(--text-secondary); font-weight: 600;">Tomorrow (${escapeHtml(info.tomorrowDayName)})</div>
+        <div style="font-size: 1.05rem; font-weight: 800; color: var(--primary-color); margin-top: 4px;">${info.forecast} ${escapeHtml(info.unit)}</div>
+        <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">AI Forecast</div>
+      </div>
+      <div style="background: var(--bg-secondary, #f8fafc); border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; padding: 12px; text-align: center;">
+        <div style="font-size: 0.72rem; color: var(--text-secondary); font-weight: 600;">7-Day Projection</div>
+        <div style="font-size: 1.05rem; font-weight: 800; color: var(--accent-color); margin-top: 4px;">${info.total7} ${escapeHtml(info.unit)}</div>
+        <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Confidence: ${escapeHtml(info.confidence)}</div>
+      </div>
+    </div>
+
+    <div style="background: var(--bg-secondary, #f8fafc); border-left: 4px solid ${info.badgeColor}; border-radius: 8px; padding: 14px; margin-bottom: 14px;">
+      <div style="font-size: 0.8rem; font-weight: 800; color: var(--text-primary); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.03em;">Why Is It Classified as ${escapeHtml(info.trendLabel.replace(/^[▲↗▬▼○]\s*/, ''))}?</div>
+      <p style="margin: 0; font-size: 0.86rem; line-height: 1.55; color: var(--text-secondary);">${escapeHtml(info.summaryReason)}</p>
+    </div>
+
+    <div style="background: rgba(234, 88, 12, 0.06); border: 1px solid rgba(234, 88, 12, 0.2); border-radius: 8px; padding: 12px 14px; margin-bottom: 16px;">
+      <div style="font-size: 0.78rem; font-weight: 800; color: var(--primary-color); margin-bottom: 4px;">Recommended Bakery Action</div>
+      <p style="margin: 0; font-size: 0.84rem; line-height: 1.45; color: var(--text-primary);">${escapeHtml(info.actionAdvice)}</p>
+    </div>
+
+    <div style="margin-bottom: 16px;">
+      <div style="font-size: 0.76rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.03em;">BakeWise Demand Classification Rules</div>
+      <div style="display: flex; flex-direction: column; gap: 6px;">
+        ${tierRows}
+      </div>
+    </div>
+
+    <div style="display: flex; justify-content: flex-end;">
+      <button type="button" class="btn-primary" onclick="closeDemandTrendModal()" style="padding: 8px 20px; font-size: 0.85rem; cursor: pointer;">Got It</button>
+    </div>
+  `);
+
+  overlay.style.display = "block";
+  modal.style.display = "block";
+}
+window.openDemandTrendModal = openDemandTrendModal;
 
 async function render7DayProjectionTable() {
   const trHead = document.getElementById("ai-7day-projection-thead-tr");
