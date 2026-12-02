@@ -6442,7 +6442,11 @@ async function renderBakeRecommendations() {
       }
     }
 
-    const availableProducts = (store.products || []).filter(p => p.status !== 'Inactive');
+    const availableProducts = (store.products || []).filter(p => {
+      if ((p.status || 'Active').toLowerCase() === 'inactive') return false;
+      const pBranchId = p.branchId != null ? parseInt(p.branchId) : null;
+      return pBranchId === null || pBranchId === parseInt(activeBranch);
+    });
     if (availableProducts.length === 0) {
       setSafeHtml(container, `
         <div style="padding: 24px; text-align: center; color: var(--text-secondary); background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px;">
@@ -6639,8 +6643,8 @@ async function renderBakeRecommendations() {
     `).join('');
 
     const tableHtml = `
-      <div class="table-responsive" style="margin-top: 4px; border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; background: var(--bg-surface);">
-        <table class="data-table" style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
+      <div class="table-responsive" style="margin-top: 4px; border: 1px solid var(--border-color); border-radius: 8px; overflow-x: auto; width: 100%; background: var(--bg-surface);">
+        <table class="data-table" style="width: 100%; min-width: 780px; border-collapse: collapse; font-size: 0.85rem;">
           <thead style="background: var(--bg-surface-secondary, rgba(0,0,0,0.03)); border-bottom: 1px solid var(--border-color);">
             <tr>
               <th style="padding: 10px 12px; font-weight: 700; color: var(--text-secondary); text-align: left;">Product</th>
@@ -7163,7 +7167,7 @@ async function renderRepurposingAlerts() {
       return `
         <tr>
           <td>
-            <div style="font-family: monospace; font-size: 0.78rem; font-weight: 700; color: var(--text-primary);">${escapeHtml(b.batch_code || b.batch_id || 'N/A')}</div>
+            <div style="font-family: monospace; font-size: 0.78rem; font-weight: 700; color: var(--text-primary); white-space: nowrap;">${escapeHtml(b.batch_code || b.batch_id || 'N/A')}</div>
             <div style="font-size: 0.72rem; color: var(--text-muted);">${escapeHtml(branchName)}</div>
           </td>
           <td>
@@ -7229,8 +7233,8 @@ async function renderRepurposingAlerts() {
     }).join('');
 
     const tableHtml = `
-      <div class="table-responsive" style="margin-top: 4px; border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; background: var(--bg-surface);">
-        <table class="data-table" style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
+      <div class="table-responsive" style="margin-top: 4px; border: 1px solid var(--border-color); border-radius: 8px; overflow-x: auto; width: 100%; background: var(--bg-surface);">
+        <table class="data-table" style="width: 100%; min-width: 920px; border-collapse: collapse; font-size: 0.85rem;">
           <thead style="background: var(--bg-surface-secondary, rgba(0,0,0,0.03)); border-bottom: 1px solid var(--border-color);">
             <tr>
               <th style="padding: 10px 12px; font-weight: 700; color: var(--text-secondary); text-align: left;">Batch ID & Branch</th>
