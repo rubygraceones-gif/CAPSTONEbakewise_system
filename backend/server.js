@@ -18,6 +18,7 @@ const apicache = require('apicache');
 require('dotenv').config();
 const { runAutoSeeder, generateDayTimes, DATES } = require('./auto_seeder');
 const { runTibungcoSeeder } = require('./tibungco_seeder');
+const { runLasangSeeder } = require('./lasang_seeder');
 
 // Helper to get current date, time, and full timestamp in Philippine Standard Time (Asia/Manila, UTC+8)
 function getPhilippineNow() {
@@ -236,7 +237,7 @@ async function setupDatabaseConnection() {
       console.log("🟢 CONNECTED TO RAILWAY MYSQL DATABASE SUCCESSFULLY!");
       console.log("--------------------------------------------------");
       await initializeMysqlSchema();
-      runAutoSeeder(queryDb, false).catch(e => console.warn("Auto-seeder notice:", e.message));
+      console.log("MySQL startup complete (all seeded branch datasets preserved).");
       return;
     } catch (err) {
       console.error("❌ Railway MySQL connection attempt failed:", err.message);
@@ -294,7 +295,7 @@ async function setupDatabaseConnection() {
       }
       console.log("--------------------------------------------------");
       await initializeMysqlSchema();
-      runAutoSeeder(queryDb, false).catch(e => console.warn("Auto-seeder notice:", e.message));
+      console.log("MySQL startup complete (all seeded branch datasets preserved).");
       return;
     } catch (err) {
       console.log("ℹ️ MySQL configuration attempt failed:", err.message);
@@ -333,7 +334,7 @@ async function setupDatabaseConnection() {
         console.log("🟢 CONNECTED TO POSTGRESQL DATABASE FALLBACK SUCCESSFULLY!");
         console.log("--------------------------------------------------");
         await initializePgSchema();
-        runAutoSeeder(queryDb, false).catch(e => console.warn("Auto-seeder notice:", e.message));
+        console.log("PostgreSQL startup complete (all seeded branch datasets preserved).");
         return;
       } catch (pgErr) {
         console.error(`❌ PostgreSQL connection fallback attempt ${attempt} failed:`, pgErr.message);
@@ -1048,45 +1049,12 @@ async function healOrphanedBranchRecords() {
       }
     } catch (e) { console.warn("Notice: Catalina Kato deduplication:", e.message); }
 
-    // 2. Remove legacy duplicate test product 'p11' ('pandesal')
+    // 2. Remove legacy duplicate test product 'p11'
     try {
-      await queryDb(`DELETE FROM bw_products WHERE id = 'p11' OR (LOWER(name) = 'pandesal' AND id != 'p1')`);
+      await queryDb(`DELETE FROM bw_products WHERE id = 'p11'`);
     } catch (e) { console.warn("Notice: p11 cleanup:", e.message); }
 
-    // 3. Ensure Coke (Beverages / Drinks) is registered as Global product in bw_products and assigned Lasang inventory
-    try {
-      try {
-        await queryDb(`
-          INSERT INTO bw_products (id, name, category, price, cost, shelf_life_days, repurpose_recipe, branch_id, unit, status)
-          VALUES ('p7', 'Coke', 'Drinks', 25.00, 12.00, 90, 'N/A', NULL, 'pcs', 'Active')
-          ON DUPLICATE KEY UPDATE name = 'Coke', category = 'Drinks', price = 25.00, cost = 12.00, shelf_life_days = 90, branch_id = NULL
-        `);
-      } catch (eSql) {
-        await queryDb(`
-          INSERT INTO bw_products (id, name, category, price, cost, shelf_life_days, repurpose_recipe, branch_id, unit, status)
-          VALUES ('p7', 'Coke', 'Drinks', 25.00, 12.00, 90, 'N/A', NULL, 'pcs', 'Active')
-          ON CONFLICT (id) DO UPDATE SET name = 'Coke', category = 'Drinks', price = 25.00, cost = 12.00, shelf_life_days = 90, branch_id = NULL
-        `).catch(() => {});
-      }
-      await queryDb("UPDATE bw_products SET branch_id = NULL WHERE id = 'p7'");
-
-      // Ensure Coke inventory exists for Lasang
-      const cokeInvCheck = await queryDb("SELECT id FROM bw_inventory WHERE product_id = 'p7' AND branch_id = $1", [lasangId]);
-      if (!cokeInvCheck.rows || cokeInvCheck.rows.length === 0) {
-        await queryDb(
-          "INSERT INTO bw_inventory (product_id, stock_level, production_date, expiry_date, branch_id, unit, status, batch_id, production_time, expiry_time) VALUES ($1, $2, '2026-10-31', '2027-01-29', $3, 'pcs', 'In Stock', $4, '06:00:00', '18:00:00')",
-          ['p7', 50, lasangId, 'BAT-B212-p7-20261031']
-        );
-      }
-    } catch (e) { console.warn("Notice: Coke catalog registration:", e.message); }
-
-    // 4. Synchronize bw_waste cost to standard product unit costs
-    try {
-      await queryDb(`UPDATE bw_waste SET cost = 25.00 WHERE product_id = 'p1' AND cost = 50.00`);
-      await queryDb(`UPDATE bw_waste SET cost = 18.00 WHERE product_id = 'p2' AND cost = 36.00`);
-    } catch (e) { console.warn("Notice: waste cost sync:", e.message); }
-
-    // 5. Normalize SIM-POS- to POS- transaction numbers
+    // 3. Normalize SIM-POS- to POS- transaction numbers
     try {
       await queryDb(`
         UPDATE bw_pos_transactions
@@ -1094,26 +1062,6 @@ async function healOrphanedBranchRecords() {
         WHERE transaction_number LIKE 'SIM-POS-%'
       `);
     } catch (e) { console.warn("Notice: transaction number normalization:", e.message); }
-
-    // 6. Verify initial historical transaction population for Lasang (Oct 14 - Nov 1)
-    try {
-      const countRes = await queryDb(
-        "SELECT COUNT(*) as count FROM bw_pos_transactions WHERE branch_id = $1 AND date >= '2026-10-14' AND date <= '2026-11-01' AND cashier = 'Catalina Kato'",
-        [lasangId]
-      );
-      const totalCount = parseInt(countRes.rows[0]?.count || 0);
-
-      const invCountRes = await queryDb(
-        "SELECT COUNT(*) as count FROM bw_inventory WHERE branch_id = $1",
-        [lasangId]
-      );
-      const invCount = parseInt(invCountRes.rows[0]?.count || 0);
-
-      if (totalCount < 4750 || invCount < 150) {
-        console.log(`[DATA HEALING] Reseeding initial historical records for Lasang (preserving all registered branches)...`);
-        runAutoSeeder(queryDb, true).catch(err => console.error("Auto-seeder run error:", err.message));
-      }
-    } catch (e) { console.warn("Notice: transaction count verification:", e.message); }
   } catch (err) {
     console.warn("Notice: branch record alignment:", err.message);
   }
@@ -1215,6 +1163,19 @@ app.post('/api/admin/seed-tibungco', async (req, res) => {
     res.json(result);
   } catch (err) {
     console.error('[ADMIN SEED TIBUNGCO ERROR]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 1D. LASANG BRANCH SEEDER ENDPOINT (43 Rose Bakeshop products, Oct 15 - Dec 1, 2026)
+app.post('/api/admin/seed-lasang', async (req, res) => {
+  try {
+    console.log(`[ADMIN SEED LASANG] Starting Lasang branch seeding on driver: ${activeDbDriver}...`);
+    const result = await runLasangSeeder(queryDb);
+    if (typeof clearApiCache === 'function') clearApiCache();
+    res.json(result);
+  } catch (err) {
+    console.error('[ADMIN SEED LASANG ERROR]', err);
     res.status(500).json({ success: false, error: err.message });
   }
 });

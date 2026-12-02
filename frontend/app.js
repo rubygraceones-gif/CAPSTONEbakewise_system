@@ -4239,6 +4239,7 @@ function renderPosProducts() {
 
   const activePosBranch = (typeof getActivePosBranchId === 'function') ? getActivePosBranchId() : null;
   const filtered = (store.products || []).filter(p => {
+    if ((p.status || 'Active').toLowerCase() === 'inactive') return false;
     const pBranchId = p.branchId != null ? parseInt(p.branchId) : null;
     const matchesBranch = !activePosBranch || pBranchId === null || pBranchId === parseInt(activePosBranch);
     const matchesCategory = activePosCategory === 'all' || (p.category && p.category.toLowerCase() === activePosCategory.toLowerCase());
