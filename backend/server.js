@@ -2343,6 +2343,20 @@ app.post('/api/pos/void/:id', async (req, res) => {
           [tx.branch_id, pIdStr, parseInt(item.quantity), curStock, restoredStock, itemUnit, tx.transaction_number]
         );
       }
+
+      // Remove mirrored voided line item from bw_sales so Dashboard/Reports/Forecasting stay 100% synced with POS
+      try {
+        const txDateStr = tx.date ? String(tx.date).split('T')[0] : null;
+        const mirrorRes = await queryDb(
+          "SELECT id FROM bw_sales WHERE branch_id = $1 AND product_id = $2 AND qty = $3 AND ($4 IS NULL OR date = $4) ORDER BY id DESC LIMIT 1",
+          [tx.branch_id, pIdStr, parseInt(item.quantity), txDateStr]
+        );
+        if (mirrorRes.rows && mirrorRes.rows.length > 0) {
+          await queryDb("DELETE FROM bw_sales WHERE id = $1", [mirrorRes.rows[0].id]);
+        }
+      } catch (voidSalesErr) {
+        console.warn("Void bw_sales sync notice:", voidSalesErr.message);
+      }
     }
 
     clearApiCache();
@@ -3310,6 +3324,9 @@ app.put('/api/production/:id/complete', async (req, res) => {
       return res.status(404).json({ error: "Production order not found" });
     }
     const order = prodRes.rows[0];
+    if (order.status === 'Completed') {
+      return res.status(400).json({ error: "Production order is already completed." });
+    }
     const actualQty = parseInt(actual != null ? actual : order.planned);
     const activeBaker = baker || order.baker || 'Marco Reyes';
     const phNow = getPhilippineNow();
@@ -3380,19 +3397,66 @@ app.get('/api/waste', async (req, res) => {
 });
 
 app.post('/api/waste', async (req, res) => {
-  const { product_id, qty, cost, reason, date, branch_id, created_at } = req.body;
+  const { product_id, qty, cost, reason, date, branch_id, created_at, inventory_id, batch_id } = req.body;
   try {
     const bId = (branch_id && branch_id !== 'all') ? parseInt(branch_id) : 212;
     const phNow = getPhilippineNow();
     const wasteDate = date || phNow.date;
     const wasteCreatedAt = created_at || phNow.datetime;
-    const wasteCost = parseFloat(cost || 25.00);
+    const wasteQty = Math.max(1, parseInt(qty || 1));
+    const wasteReason = reason || 'Display Scrap / Overbaked';
+
+    // Resolve unit cost from bw_products if not explicitly passed
+    const pIdStr = String(product_id).trim();
+    const altPid = pIdStr.startsWith('p') ? pIdStr.substring(1) : `p${pIdStr}`;
+    let wasteCost = parseFloat(cost);
+    let unitStr = 'pcs';
+    const prodMeta = await queryDb("SELECT cost, unit FROM bw_products WHERE id = $1 OR id = $2 LIMIT 1", [pIdStr, altPid]);
+    if (prodMeta.rows && prodMeta.rows[0]) {
+      if (isNaN(wasteCost) || wasteCost <= 0) wasteCost = parseFloat(prodMeta.rows[0].cost || 25.00);
+      unitStr = prodMeta.rows[0].unit || 'pcs';
+    }
+    if (isNaN(wasteCost) || wasteCost <= 0) wasteCost = 25.00;
+
+    // 1. Insert waste record into bw_waste
     const result = await queryDb(
       "INSERT INTO bw_waste (product_id, qty, cost, reason, date, branch_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *",
-      [product_id, parseInt(qty || 1), wasteCost, reason || 'Display Scrap / Overbaked', wasteDate, bId, wasteCreatedAt]
+      [pIdStr, wasteQty, wasteCost, wasteReason, wasteDate, bId, wasteCreatedAt]
     );
+
+    // 2. Atomically deduct discarded quantity from bw_inventory (exact inventory_id/batch_id first, then FIFO earliest expiry)
+    const invRes = await queryDb(
+      `SELECT id, stock_level, batch_id FROM bw_inventory
+       WHERE (product_id = $1 OR product_id = $2) AND branch_id = $3 AND stock_level > 0
+       ORDER BY CASE WHEN id = $4 OR batch_id = $5 THEN 0 ELSE 1 END, expiry_date ASC, id ASC`,
+      [pIdStr, altPid, bId, parseInt(inventory_id) || -1, String(batch_id || '')]
+    );
+    const prevTotalStock = (invRes.rows || []).reduce((sum, r) => sum + (parseInt(r.stock_level) || 0), 0);
+    let rem = wasteQty;
+    let refBatch = String(batch_id || '');
+    for (const row of (invRes.rows || [])) {
+      if (rem <= 0) break;
+      const cur = parseInt(row.stock_level) || 0;
+      const deduct = Math.min(cur, rem);
+      const nextStock = cur - deduct;
+      rem -= deduct;
+      if (!refBatch && row.batch_id) refBatch = row.batch_id;
+      await queryDb(
+        "UPDATE bw_inventory SET stock_level = $1, status = CASE WHEN $1 <= 0 THEN 'Expired' ELSE status END WHERE id = $2",
+        [nextStock, row.id]
+      );
+    }
+
+    // 3. Log 'Waste Disposal' audit entry in bw_inventory_movements
+    await queryDb(
+      `INSERT INTO bw_inventory_movements
+       (movement_type, branch_id, product_id, quantity, previous_stock, new_stock, unit, reference_id, reason, performed_by, status, created_at)
+       VALUES ('Waste Disposal', $1, $2, $3, $4, $5, $6, $7, $8, $9, 'Completed', $10)`,
+      [bId, pIdStr, wasteQty, prevTotalStock, Math.max(0, prevTotalStock - wasteQty), unitStr, refBatch || `WST-${wasteDate}`, wasteReason, req.user ? req.user.name : 'Staff', wasteCreatedAt]
+    ).catch(e => console.warn("Waste movement log notice:", e.message));
+
     clearApiCache();
-    res.status(201).json(result.rows[0] || { product_id, qty, cost, reason, date, branch_id: bId });
+    res.status(201).json(result.rows[0] || { product_id: pIdStr, qty: wasteQty, cost: wasteCost, reason: wasteReason, date: wasteDate, branch_id: bId });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

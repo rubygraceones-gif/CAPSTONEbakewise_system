@@ -1221,34 +1221,30 @@ class BakeWiseStore {
     if (isNaN(parsedPlanned) || isNaN(parsedActual)) return false;
 
     const branchId = this.getSelectedBranchId() === 'all' ? this.getDefaultBranchId() : parseInt(this.getSelectedBranchId());
-    const randCode = "B-" + date.replace(/-/g, '').substring(2) + "-" + Math.floor(Math.random() * 90 + 10);
+    const randCode = `PRD-B${branchId}-${productId}-${date.replace(/-/g, '')}-${Math.floor(Math.random() * 90 + 10)}`;
 
-    if (this.isBackendOnline) {
-      try {
-        await fetch('/api/production', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ product_id: productId, planned: parsedPlanned, actual: parsedActual, date, baker, status: "Completed", code: randCode, branch_id: branchId })
-        });
-      } catch (e) { console.error(e); }
+    try {
+      const res = await fetch('/api/production', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ product_id: productId, planned: parsedPlanned, actual: parsedActual, date, baker, status: "Completed", code: randCode, branch_id: branchId })
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to log production in database.');
+      }
+      this.isBackendOnline = true;
+    } catch (e) {
+      console.error("Backend production log error:", e);
+      return false;
     }
 
-    this._production.push({ id: "pr_" + Date.now(), productId, planned: parsedPlanned, actual: parsedActual, date, baker, status: "Completed", code: randCode, branchId });
-
-    const product = this.products.find(p => p.id === productId);
-    const shelfLife = product ? product.shelfLifeDays : 2;
-    const prodDateObj = parseLocalDate(date);
-    const expDateObj = new Date(prodDateObj.getTime());
-    expDateObj.setDate(expDateObj.getDate() + shelfLife);
-    const expString = formatLocalDate(expDateObj);
-
-    await this.addInventory(productId, parsedActual, date, expString);
-    this.commitAll();
     this.logActivity(`Logged production: ${parsedActual}x ${productId}`);
+    if (typeof window.syncAllModules === 'function') await window.syncAllModules();
     return true;
   }
 
-  async addWaste(productId, qty, reason, date) {
+  async addWaste(productId, qty, reason, date, inventoryId = null, batchId = null) {
     const product = this.products.find(p => p.id === productId);
     if (!product) return false;
 
@@ -1256,23 +1252,33 @@ class BakeWiseStore {
     if (isNaN(parsedQty) || parsedQty <= 0) return false;
     const branchId = this.getSelectedBranchId() === 'all' ? this.getDefaultBranchId() : parseInt(this.getSelectedBranchId());
 
-    if (this.isBackendOnline) {
-      try {
-        await fetch('/api/waste', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ product_id: productId, qty: parsedQty, cost: product.cost, reason, date, branch_id: branchId })
-        });
-      } catch (e) { console.error(e); }
+    try {
+      const res = await fetch('/api/waste', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          product_id: productId,
+          qty: parsedQty,
+          cost: product.cost,
+          reason,
+          date,
+          branch_id: branchId,
+          inventory_id: inventoryId,
+          batch_id: batchId
+        })
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to log waste in database.');
+      }
+      this.isBackendOnline = true;
+    } catch (e) {
+      console.error("Backend waste log error:", e);
+      return false;
     }
 
-    this._waste.push({ id: "w_" + Date.now(), productId, qty: parsedQty, cost: product.cost, reason, date, branchId });
-
-    const inv = this._inventory.find(i => i.productId === productId && i.branchId === branchId);
-    if (inv) inv.stockLevel = Math.max(0, inv.stockLevel - parsedQty);
-
-    this.commitAll();
     this.logActivity(`Logged waste: ${parsedQty}x ${product.name}`);
+    if (typeof window.syncAllModules === 'function') await window.syncAllModules();
     return true;
   }
 
@@ -1794,6 +1800,33 @@ function refreshActiveView() {
   }
 }
 window.refreshActiveView = refreshActiveView;
+
+// Unified cross-module synchronization pipeline (POS <-> Inventory <-> Production <-> Waste <-> Repurpose <-> Forecasting <-> Dashboard <-> Reports)
+async function syncAllModules() {
+  try {
+    if (typeof store.syncWithBackend === 'function') {
+      await store.syncWithBackend();
+    }
+    if (typeof populateSelectDropdowns === 'function') populateSelectDropdowns();
+    if (typeof refreshDashboard === 'function') refreshDashboard();
+    if (typeof renderRealtimeAlerts === 'function') renderRealtimeAlerts();
+    if (typeof renderPosProducts === 'function') renderPosProducts();
+    if (typeof refreshPosHistory === 'function') refreshPosHistory();
+    if (typeof refreshInventoryPane === 'function') refreshInventoryPane();
+    if (typeof refreshProductionPane === 'function') refreshProductionPane();
+    if (typeof refreshWastePane === 'function') refreshWastePane();
+    if (typeof refreshAdminBranchesPane === 'function') refreshAdminBranchesPane();
+    if (typeof refreshReportsPane === 'function') refreshReportsPane();
+    const aiPane = document.getElementById('pane-ai-analytics');
+    if (aiPane && aiPane.classList.contains('active') && typeof refreshAIAnalyticsPane === 'function') {
+      refreshAIAnalyticsPane();
+    }
+    if (typeof updateNotificationBadge === 'function') updateNotificationBadge();
+  } catch (e) {
+    console.warn("syncAllModules notice:", e.message);
+  }
+}
+window.syncAllModules = syncAllModules;
 
 let bgSyncTimer = null;
 function startRealtimeSync() {
@@ -3646,35 +3679,45 @@ function refreshDashboard() {
   renderRealtimeAlerts();
 }
 
-function handleAlertLogWaste(inventoryId, productId, branchId, qty, cost, productName) {
-  let item = store._inventory.find(i => i.id === inventoryId);
+async function handleAlertLogWaste(inventoryId, productId, branchId, qty, cost, productName) {
+  let item = store._inventory.find(i => String(i.id) === String(inventoryId));
   if (!item) {
-    item = store._inventory.find(i => i.productId === productId && i.branchId === branchId && i.stockLevel > 0);
+    item = store._inventory.find(i => i.productId === productId && parseInt(i.branchId) === parseInt(branchId) && i.stockLevel > 0);
   }
-  if (item) {
-    item.stockLevel = 0;
+  const batchId = item ? (item.batchId || item.batch_id || null) : null;
+
+  try {
+    const res = await fetch('/api/waste', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        product_id: productId,
+        qty: parseInt(qty) || 1,
+        cost: parseFloat(cost) || 10,
+        reason: "Expired",
+        date: formatLocalDate(new Date()),
+        branch_id: parseInt(branchId),
+        inventory_id: item ? item.id : inventoryId,
+        batch_id: batchId
+      })
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || 'Failed to persist expired waste log in database.');
+    }
+
+    if (item) {
+      item.stockLevel = 0;
+      item.stock_level = 0;
+      item.status = 'Expired';
+    }
+    store.logActivity(`Recorded ${qty} pcs of expired ${productName} to waste logs.`, "waste");
+    showToast(`Logged ${qty} pcs of expired ${productName} to waste logs.`, "warning");
+
+    await syncAllModules();
+  } catch (err) {
+    showToast(err.message || "Error recording expired batch to waste.", "error");
   }
-  store._waste.push({
-    id: `w_${Date.now()}_${Math.floor(Math.random()*1000)}`,
-    productId: productId,
-    branchId: branchId,
-    qty: qty,
-    cost: cost || 10,
-    reason: "Expired",
-    date: formatLocalDate(new Date())
-  });
-
-  store.save("bakewise_v2_inventory", store._inventory);
-  store.save("bakewise_v2_waste", store._waste);
-  store.commitAll();
-
-  store.logActivity(`Recorded ${qty} pcs of expired ${productName} to waste logs.`, "waste");
-  showToast(`Logged ${qty} pcs of expired ${productName} to waste logs.`, "warning");
-
-  refreshDashboard();
-  refreshInventoryPane();
-  refreshWastePane();
-  if (typeof updateNotificationBadge === 'function') updateNotificationBadge();
 }
 window.handleAlertLogWaste = handleAlertLogWaste;
 
@@ -4671,13 +4714,8 @@ async function handlePosCheckout() {
       });
     }
 
-    // Refresh store dataset from server & update all dependent panes
-    await store.syncWithBackend();
-    refreshPosHistory();
-    refreshDashboard();
-    refreshAdminBranchesPane();
-    refreshInventoryPane();
-    renderPosProducts();
+    // Refresh store dataset from server & synchronize all dependent modules end-to-end
+    await syncAllModules();
 
     // Prepare receipt object
     currentReceiptTxData = {
@@ -5387,11 +5425,8 @@ async function voidPosTransaction(txId) {
     if (!res.ok || !data.success) throw new Error(data.message || "Failed to void transaction");
 
     showToast("Transaction voided successfully and inventory restored!", "success");
-    await store.syncWithBackend();
     closePosDetailsModal();
-    refreshPosHistory();
-    refreshInventoryPane();
-    renderPosProducts();
+    await syncAllModules();
   } catch (err) {
     showToast(err.message, "danger");
   } finally {
