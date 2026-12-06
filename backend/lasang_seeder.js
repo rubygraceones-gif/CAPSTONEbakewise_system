@@ -7,6 +7,7 @@
  */
 
 const { generateDayTimes } = require('./auto_seeder');
+const { generateDayWasteRows } = require('./waste_seeder_helper');
 
 const LASANG_PRODUCTS = [
   // Daily Breads & Loaves (11)
@@ -191,6 +192,10 @@ async function runLasangSeeder(queryDb) {
   let totalSalesLines = 0;
   let totalRevenue = 0;
   let totalWasteRecords = 0;
+  let totalWasteCost = 0;
+  let preAiWasteCost = 0;
+  let aiEraWasteCost = 0;
+  let preAiDaysExceedingIncome = 0;
   let totalProductionRecords = 0;
   let minDaily = Infinity;
   let maxDaily = 0;
@@ -236,6 +241,7 @@ async function runLasangSeeder(queryDb) {
       const movTimeStr = `20:${String(movMin).padStart(2, '0')}:00`;
 
       const daySoldByProduct = {};
+      let dayRevenue = 0;
 
       for (let txSeq = 1; txSeq <= txCount; txSeq++) {
         const rng = createRng((dayIdx + 1) * 300000 + branchId * 1000 + txSeq);
@@ -289,6 +295,7 @@ async function runLasangSeeder(queryDb) {
 
         subtotal = Math.round(subtotal * 100) / 100;
         const total = subtotal;
+        dayRevenue += total;
         totalRevenue += total;
 
         const bills = [50, 100, 200, 500, 1000];
@@ -312,14 +319,37 @@ async function runLasangSeeder(queryDb) {
         });
       }
 
-      // Morning production & batch logs for products sold on this day
-      const soldProductIds = Object.keys(daySoldByProduct);
-      for (const pId of soldProductIds) {
+      // Generate era-calibrated waste first so morning production & inventory batches stay aligned
+      const dayWaste = generateDayWasteRows({
+        products: LASANG_PRODUCTS,
+        branchId,
+        dateStr,
+        dayIdx,
+        dayRevenue,
+        wasteTimeStr,
+        createRng
+      });
+      if (dayWaste.rows.length > 0) {
+        blockWasteBatch.push(...dayWaste.rows);
+        totalWasteRecords += dayWaste.rows.length;
+        totalWasteCost += dayWaste.totalWasteCost;
+        if (dateStr <= '2026-10-14') {
+          preAiWasteCost += dayWaste.totalWasteCost;
+          if (dayWaste.totalWasteCost > dayRevenue) preAiDaysExceedingIncome++;
+        } else {
+          aiEraWasteCost += dayWaste.totalWasteCost;
+        }
+      }
+
+      // Morning production & batch logs for products sold or wasted on this day
+      const activeProductIds = Array.from(new Set([...Object.keys(daySoldByProduct), ...Object.keys(dayWaste.dayWastedByProduct)]));
+      for (const pId of activeProductIds) {
         const p = LASANG_PRODUCTS.find(x => x.id === pId);
         if (!p) continue;
-        const soldQty = daySoldByProduct[pId];
+        const soldQty = daySoldByProduct[pId] || 0;
+        const wastedQty = dayWaste.dayWastedByProduct[pId] || 0;
         const buffer = p.category === 'Cakes' ? 1 : (isWeekend ? 6 : 3);
-        const bakeQty = Math.max(p.category === 'Cakes' ? 2 : 6, soldQty + buffer);
+        const bakeQty = Math.max(p.category === 'Cakes' ? 2 : 6, soldQty + wastedQty + buffer);
         const expStr = addDays(dateStr, p.shelf_life);
 
         blockProdBatch.push({
@@ -340,7 +370,7 @@ async function runLasangSeeder(queryDb) {
           product_id: pId,
           branch_id: branchId,
           quantity_produced: bakeQty,
-          quantity_remaining: Math.max(0, bakeQty - soldQty),
+          quantity_remaining: Math.max(0, bakeQty - soldQty - wastedQty),
           production_date: dateStr,
           expiry_date: expStr,
           production_time: prodTimeStr,
@@ -354,6 +384,7 @@ async function runLasangSeeder(queryDb) {
 
       // Summary movement on recent 60 days so movement table stays fast & rich
       if (dayIdx >= dates.length - 60) {
+        const soldProductIds = Object.keys(daySoldByProduct);
         for (const pId of soldProductIds.slice(0, 8)) {
           blockMovements.push({
             product_id: pId,
@@ -364,23 +395,6 @@ async function runLasangSeeder(queryDb) {
             created_at: `${dateStr} ${movTimeStr}`
           });
         }
-      }
-
-      // Realistic small waste logs every 7th day
-      if (dayIdx % 7 === 2) {
-        const wastePool = [LASANG_PRODUCTS[0], LASANG_PRODUCTS[1], LASANG_PRODUCTS[4], LASANG_PRODUCTS[11], LASANG_PRODUCTS[12]];
-        const wp = wastePool[dayIdx % wastePool.length];
-        const wQty = 2 + (dayIdx % 2);
-        blockWasteBatch.push({
-          product_id: wp.id,
-          qty: wQty,
-          cost: wp.cost,
-          reason: dayIdx % 14 === 2 ? 'Unsold End-of-Day Spoilage' : 'Overbaked Batch Trimming / Display Scrap',
-          date: dateStr,
-          branch_id: branchId,
-          created_at: `${dateStr} ${wasteTimeStr}`
-        });
-        totalWasteRecords++;
       }
 
       // Repurpose logs every 15th day
@@ -528,6 +542,10 @@ async function runLasangSeeder(queryDb) {
     totalRevenue: Math.round(totalRevenue * 100) / 100,
     totalProductionRecords,
     totalWasteRecords,
+    totalWasteCost: Math.round(totalWasteCost * 100) / 100,
+    preAiWasteCost: Math.round(preAiWasteCost * 100) / 100,
+    aiEraWasteCost: Math.round(aiEraWasteCost * 100) / 100,
+    preAiDaysExceedingIncome,
     activeInventoryBatches: invRows.length
   };
 }

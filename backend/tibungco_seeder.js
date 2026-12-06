@@ -7,6 +7,7 @@
  */
 
 const { generateDayTimes } = require('./auto_seeder');
+const { generateDayWasteRows } = require('./waste_seeder_helper');
 
 const TIBUNGCO_PRODUCTS = [
   // Breads & Loaves (9)
@@ -175,6 +176,10 @@ async function runTibungcoSeeder(queryDb) {
   let totalSalesLines = 0;
   let totalRevenue = 0;
   let totalWasteRecords = 0;
+  let totalWasteCost = 0;
+  let preAiWasteCost = 0;
+  let aiEraWasteCost = 0;
+  let preAiDaysExceedingIncome = 0;
   let totalProductionRecords = 0;
   let minDaily = Infinity;
   let maxDaily = 0;
@@ -220,6 +225,7 @@ async function runTibungcoSeeder(queryDb) {
       const movTimeStr = `20:${String(movMin).padStart(2, '0')}:00`;
 
       const daySoldByProduct = {};
+      let dayRevenue = 0;
 
       for (let txSeq = 1; txSeq <= txCount; txSeq++) {
         const rng = createRng((dayIdx + 1) * 200000 + branchId * 1000 + txSeq);
@@ -273,6 +279,7 @@ async function runTibungcoSeeder(queryDb) {
 
         subtotal = Math.round(subtotal * 100) / 100;
         const total = subtotal;
+        dayRevenue += total;
         totalRevenue += total;
 
         const bills = [50, 100, 200, 500, 1000];
@@ -296,13 +303,36 @@ async function runTibungcoSeeder(queryDb) {
         });
       }
 
-      const soldProductIds = Object.keys(daySoldByProduct);
-      for (const pId of soldProductIds) {
+      // Generate era-calibrated waste first so production & batch remaining quantities stay aligned
+      const dayWaste = generateDayWasteRows({
+        products: TIBUNGCO_PRODUCTS,
+        branchId,
+        dateStr,
+        dayIdx,
+        dayRevenue,
+        wasteTimeStr,
+        createRng
+      });
+      if (dayWaste.rows.length > 0) {
+        blockWasteBatch.push(...dayWaste.rows);
+        totalWasteRecords += dayWaste.rows.length;
+        totalWasteCost += dayWaste.totalWasteCost;
+        if (dateStr <= '2026-10-14') {
+          preAiWasteCost += dayWaste.totalWasteCost;
+          if (dayWaste.totalWasteCost > dayRevenue) preAiDaysExceedingIncome++;
+        } else {
+          aiEraWasteCost += dayWaste.totalWasteCost;
+        }
+      }
+
+      const activeProductIds = Array.from(new Set([...Object.keys(daySoldByProduct), ...Object.keys(dayWaste.dayWastedByProduct)]));
+      for (const pId of activeProductIds) {
         const p = TIBUNGCO_PRODUCTS.find(x => x.id === pId);
         if (!p) continue;
-        const soldQty = daySoldByProduct[pId];
+        const soldQty = daySoldByProduct[pId] || 0;
+        const wastedQty = dayWaste.dayWastedByProduct[pId] || 0;
         const buffer = p.category === 'Cakes' ? 1 : (isWeekend ? 4 : 2);
-        const bakeQty = Math.max(p.category === 'Cakes' ? 2 : 5, soldQty + buffer);
+        const bakeQty = Math.max(p.category === 'Cakes' ? 2 : 5, soldQty + wastedQty + buffer);
         const expStr = addDays(dateStr, p.shelf_life);
 
         blockProdBatch.push({
@@ -323,7 +353,7 @@ async function runTibungcoSeeder(queryDb) {
           product_id: pId,
           branch_id: branchId,
           quantity_produced: bakeQty,
-          quantity_remaining: Math.max(0, bakeQty - soldQty),
+          quantity_remaining: Math.max(0, bakeQty - soldQty - wastedQty),
           production_date: dateStr,
           expiry_date: expStr,
           production_time: prodTimeStr,
@@ -336,6 +366,7 @@ async function runTibungcoSeeder(queryDb) {
       }
 
       if (dayIdx >= dates.length - 60) {
+        const soldProductIds = Object.keys(daySoldByProduct);
         for (const pId of soldProductIds.slice(0, 8)) {
           blockMovements.push({
             product_id: pId,
@@ -346,23 +377,6 @@ async function runTibungcoSeeder(queryDb) {
             created_at: `${dateStr} ${movTimeStr}`
           });
         }
-      }
-
-      // Realistic small waste logs every 8th day
-      if (dayIdx % 8 === 3) {
-        const wastePool = [TIBUNGCO_PRODUCTS[0], TIBUNGCO_PRODUCTS[1], TIBUNGCO_PRODUCTS[4], TIBUNGCO_PRODUCTS[9], TIBUNGCO_PRODUCTS[10]];
-        const wp = wastePool[dayIdx % wastePool.length];
-        const wQty = 1 + (dayIdx % 2);
-        blockWasteBatch.push({
-          product_id: wp.id,
-          qty: wQty,
-          cost: wp.cost,
-          reason: dayIdx % 16 === 3 ? 'Unsold End-of-Day Spoilage' : 'Overbaked / Display Trimming',
-          date: dateStr,
-          branch_id: branchId,
-          created_at: `${dateStr} ${wasteTimeStr}`
-        });
-        totalWasteRecords++;
       }
 
       // Repurpose logs every 16th day
@@ -509,6 +523,10 @@ async function runTibungcoSeeder(queryDb) {
     totalRevenue: Math.round(totalRevenue * 100) / 100,
     totalProductionRecords,
     totalWasteRecords,
+    totalWasteCost: Math.round(totalWasteCost * 100) / 100,
+    preAiWasteCost: Math.round(preAiWasteCost * 100) / 100,
+    aiEraWasteCost: Math.round(aiEraWasteCost * 100) / 100,
+    preAiDaysExceedingIncome,
     activeInventoryBatches: invRows.length
   };
 }

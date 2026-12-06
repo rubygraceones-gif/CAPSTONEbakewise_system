@@ -515,7 +515,7 @@ class BakeWiseStore {
     } catch (e) {
       if (Array.isArray(val) && val.length > 500) {
         try {
-          localStorage.setItem(key, JSON.stringify(val.slice(-500)));
+          localStorage.setItem(key, JSON.stringify(val.slice(0, 500)));
           return;
         } catch (innerErr) {}
       }
