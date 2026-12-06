@@ -510,7 +510,17 @@ class BakeWiseStore {
   }
 
   save(key, val) {
-    localStorage.setItem(key, JSON.stringify(val));
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch (e) {
+      if (Array.isArray(val) && val.length > 500) {
+        try {
+          localStorage.setItem(key, JSON.stringify(val.slice(-500)));
+          return;
+        } catch (innerErr) {}
+      }
+      console.warn(`LocalStorage quota reached for ${key}; keeping data in memory.`);
+    }
   }
 
   commitAll() {
@@ -5047,6 +5057,104 @@ function getTxDateString(tx) {
   return '';
 }
 
+let posHistCurrentPage = 1;
+const POS_HIST_PAGE_SIZE = 25;
+let posHistCachedTransactions = [];
+let posHistLastFilterKey = '';
+
+function renderPosHistoryTablePage() {
+  const tbody = document.getElementById("pos-history-tbody");
+  if (!tbody) return;
+
+  const totalCount = posHistCachedTransactions.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / POS_HIST_PAGE_SIZE));
+  if (posHistCurrentPage > totalPages) posHistCurrentPage = totalPages;
+  if (posHistCurrentPage < 1) posHistCurrentPage = 1;
+
+  const prevBtn = document.getElementById("pos-hist-prev-page");
+  const nextBtn = document.getElementById("pos-hist-next-page");
+  const infoEl = document.getElementById("pos-hist-page-info");
+  if (prevBtn) prevBtn.disabled = posHistCurrentPage <= 1;
+  if (nextBtn) nextBtn.disabled = posHistCurrentPage >= totalPages;
+  if (infoEl) {
+    infoEl.textContent = totalCount === 0
+      ? "Page 1 of 1 (0 transactions)"
+      : `Page ${posHistCurrentPage} of ${totalPages} (showing ${totalCount.toLocaleString('en-US')} loaded)`;
+  }
+
+  if (totalCount === 0) {
+    setSafeHtml(tbody, `
+      <tr>
+        <td colspan="9" style="text-align: center; padding: 30px; color: var(--text-muted);">
+          No POS transactions found matching the selected filters.
+        </td>
+      </tr>
+    `);
+    return;
+  }
+
+  const startIdx = (posHistCurrentPage - 1) * POS_HIST_PAGE_SIZE;
+  const pageTxs = posHistCachedTransactions.slice(startIdx, startIdx + POS_HIST_PAGE_SIZE);
+
+  setSafeHtml(tbody, pageTxs.map(tx => {
+    const txDateStr = getTxDateString(tx);
+    let dateVal = tx.created_at || tx.transaction_date || tx.date;
+    let dateFormatted = formatDateTimeDisplay(dateVal);
+
+    // Clean transaction number (strip SIM- if present)
+    const cleanTxNumber = String(tx.transaction_number || '').replace(/^SIM-/, '');
+
+    // Preserve true date and time from database record
+    if (txDateStr && /^\d{4}-\d{2}-\d{2}$/.test(txDateStr)) {
+      const parts = txDateStr.split('-');
+      const expectedDatePrefix = `${parts[1]}/${parts[2]}/${parts[0]}`;
+      if (!dateFormatted.startsWith(expectedDatePrefix)) {
+        const timeMatch = dateFormatted.match(/\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)/i);
+        dateFormatted = `${expectedDatePrefix} ${timeMatch ? timeMatch[0] : ''}`.trim();
+      }
+    }
+    const itemsCount = tx.items ? tx.items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0) : 0;
+    const branchName = tx.branch_name || (store.branches.find(b => parseInt(b.id) === parseInt(tx.branch_id))?.name) || 'Lasang';
+    const cashierName = (tx.cashier_name || tx.cashier || 'Catalina Kato') === 'Kristine Ramos' ? 'Catalina Kato' : (tx.cashier_name || tx.cashier || 'Catalina Kato');
+    const statusBadge = tx.status === 'Completed' 
+      ? `<span class="status-badge active" style="background: #dcfce7; color: #166534; padding: 2px 8px; border-radius: 4px; font-weight: 700;">Completed</span>`
+      : `<span class="status-badge inactive" style="background: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 4px; font-weight: 700;">Voided</span>`;
+
+    return `
+      <tr>
+        <td style="font-weight: 700; color: var(--primary-color);">${cleanTxNumber}</td>
+        <td style="font-size: 0.82rem; color: var(--text-secondary);">${dateFormatted}</td>
+        <td>${branchName}</td>
+        <td>${cashierName}</td>
+        <td><strong>${tx.items ? tx.items.length : 0} items</strong> (${itemsCount} units)</td>
+        <td style="font-weight: 800; color: var(--accent-color);">₱${parseFloat(tx.total || 0).toFixed(2)}</td>
+        <td>${tx.payment_method || 'Cash'}</td>
+        <td>${statusBadge}</td>
+        <td>
+          <div style="display: flex; gap: 6px;">
+            <button type="button" class="btn-secondary" style="padding: 4px 8px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px;" onclick="viewPosTransactionDetails(${tx.id})">
+              <i data-lucide="eye" style="width: 14px; height: 14px;"></i> View
+            </button>
+            <button type="button" class="btn-primary-gold" style="padding: 4px 8px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px;" onclick="reprintPosTransaction(${tx.id})">
+              <i data-lucide="printer" style="width: 14px; height: 14px;"></i> Print
+            </button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join(''));
+
+  if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
+}
+
+window.posHistChangePage = function(delta) {
+  const totalPages = Math.max(1, Math.ceil(posHistCachedTransactions.length / POS_HIST_PAGE_SIZE));
+  const nextPage = Math.max(1, Math.min(totalPages, posHistCurrentPage + delta));
+  if (nextPage === posHistCurrentPage) return;
+  posHistCurrentPage = nextPage;
+  renderPosHistoryTablePage();
+};
+
 async function refreshPosHistory() {
   const tbody = document.getElementById("pos-history-tbody");
   if (!tbody) return;
@@ -5086,16 +5194,38 @@ async function refreshPosHistory() {
   const selectedStatus = document.getElementById("pos-history-status")?.value || 'all';
   const selectedDate = document.getElementById("pos-history-date")?.value || '';
 
+  const filterKey = [effectiveBranchId, searchInput, selectedPayment, selectedStatus, selectedDate].join('|');
+  if (filterKey !== posHistLastFilterKey) {
+    posHistCurrentPage = 1;
+    posHistLastFilterKey = filterKey;
+  }
+
   try {
     const qParams = new URLSearchParams();
     if (effectiveBranchId && effectiveBranchId !== 'all') qParams.set('branch_id', effectiveBranchId);
     if (selectedDate) qParams.set('date', selectedDate);
     if (selectedPayment && selectedPayment !== 'all') qParams.set('payment_method', selectedPayment);
     if (selectedStatus && selectedStatus !== 'all') qParams.set('status', selectedStatus);
-    qParams.set('limit', '5000');
+    if (searchInput) qParams.set('search', searchInput);
+    qParams.set('limit', (selectedDate || searchInput) ? 'all' : '1000');
 
     const queryUrl = `/api/pos/transactions?${qParams.toString()}`;
-    const res = await fetch(queryUrl, { cache: 'no-store' });
+    let summaryPromise = null;
+    if (!searchInput) {
+      const sumParams = new URLSearchParams();
+      if (effectiveBranchId && effectiveBranchId !== 'all') sumParams.set('branch_id', effectiveBranchId);
+      if (selectedDate) sumParams.set('date', selectedDate);
+      if (selectedPayment && selectedPayment !== 'all') sumParams.set('payment_method', selectedPayment);
+      if (selectedStatus && selectedStatus !== 'all') sumParams.set('status', selectedStatus);
+      summaryPromise = fetch(`/api/pos/summary?${sumParams.toString()}`, { cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null)
+        .catch(() => null);
+    }
+
+    const [res, summaryData] = await Promise.all([
+      fetch(queryUrl, { cache: 'no-store' }),
+      summaryPromise || Promise.resolve(null)
+    ]);
     const data = await res.json();
     let transactions = Array.isArray(data) ? data : (data && data.success && Array.isArray(data.transactions) ? data.transactions : []);
 
@@ -5120,21 +5250,32 @@ async function refreshPosHistory() {
       return matchBranch && matchSearch && matchPayment && matchStatus && matchDate;
     });
 
+    posHistCachedTransactions = transactions;
+
     // Update date-responsive POS Sales KPI cards
     const isVoidedFilter = selectedStatus.toLowerCase() === 'voided';
     const countedTxs = isVoidedFilter
       ? transactions
       : transactions.filter(tx => (tx.status || 'Completed').toLowerCase() !== 'voided');
 
-    const totalSalesRevenue = countedTxs.reduce((sum, tx) => sum + (parseFloat(tx.total) || 0), 0);
-    const totalTxCount = countedTxs.length;
-    const totalUnitsSold = countedTxs.reduce((sum, tx) => {
-      if (tx.items && tx.items.length > 0) {
-        return sum + tx.items.reduce((s, i) => s + (parseInt(i.quantity) || 0), 0);
-      }
-      return sum + (parseInt(tx.items_count) || 0);
-    }, 0);
-    const avgOrderValue = totalTxCount > 0 ? (totalSalesRevenue / totalTxCount) : 0;
+    const hasServerSummary = !searchInput && summaryData && summaryData.txCount != null;
+    const totalSalesRevenue = hasServerSummary
+      ? (parseFloat(summaryData.totalSales) || 0)
+      : countedTxs.reduce((sum, tx) => sum + (parseFloat(tx.total) || 0), 0);
+    const totalTxCount = hasServerSummary
+      ? (parseInt(summaryData.txCount) || 0)
+      : countedTxs.length;
+    const totalUnitsSold = hasServerSummary
+      ? (parseInt(summaryData.totalUnits) || 0)
+      : countedTxs.reduce((sum, tx) => {
+          if (tx.items && tx.items.length > 0) {
+            return sum + tx.items.reduce((s, i) => s + (parseInt(i.quantity) || 0), 0);
+          }
+          return sum + (parseInt(tx.items_count) || 0);
+        }, 0);
+    const avgOrderValue = hasServerSummary
+      ? (parseFloat(summaryData.avgOrder) || 0)
+      : (totalTxCount > 0 ? (totalSalesRevenue / totalTxCount) : 0);
 
     let dateDisplayLabel = 'All Dates';
     if (selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
@@ -5160,66 +5301,7 @@ async function refreshPosHistory() {
     if (kpiUnitsEl) kpiUnitsEl.textContent = totalUnitsSold.toLocaleString('en-US');
     if (kpiAvgEl) kpiAvgEl.textContent = `₱${avgOrderValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-    if (transactions.length === 0) {
-      setSafeHtml(tbody, `
-        <tr>
-          <td colspan="9" style="text-align: center; padding: 30px; color: var(--text-muted);">
-            No POS transactions found matching the selected filters.
-          </td>
-        </tr>
-      `);
-      return;
-    }
-
-    setSafeHtml(tbody, transactions.map(tx => {
-      const txDateStr = getTxDateString(tx);
-      let dateVal = tx.created_at || tx.transaction_date || tx.date;
-      let dateFormatted = formatDateTimeDisplay(dateVal);
-
-      // Clean transaction number (strip SIM- if present)
-      const cleanTxNumber = String(tx.transaction_number || '').replace(/^SIM-/, '');
-
-      // Preserve true date and time from database record
-      if (txDateStr && /^\d{4}-\d{2}-\d{2}$/.test(txDateStr)) {
-        const parts = txDateStr.split('-');
-        const expectedDatePrefix = `${parts[1]}/${parts[2]}/${parts[0]}`;
-        if (!dateFormatted.startsWith(expectedDatePrefix)) {
-          const timeMatch = dateFormatted.match(/\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)/i);
-          dateFormatted = `${expectedDatePrefix} ${timeMatch ? timeMatch[0] : ''}`.trim();
-        }
-      }
-      const itemsCount = tx.items ? tx.items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0) : 0;
-      const branchName = tx.branch_name || (store.branches.find(b => parseInt(b.id) === parseInt(tx.branch_id))?.name) || 'Lasang';
-      const cashierName = (tx.cashier_name || tx.cashier || 'Catalina Kato') === 'Kristine Ramos' ? 'Catalina Kato' : (tx.cashier_name || tx.cashier || 'Catalina Kato');
-      const statusBadge = tx.status === 'Completed' 
-        ? `<span class="status-badge active" style="background: #dcfce7; color: #166534; padding: 2px 8px; border-radius: 4px; font-weight: 700;">Completed</span>`
-        : `<span class="status-badge inactive" style="background: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 4px; font-weight: 700;">Voided</span>`;
-
-      return `
-        <tr>
-          <td style="font-weight: 700; color: var(--primary-color);">${cleanTxNumber}</td>
-          <td style="font-size: 0.82rem; color: var(--text-secondary);">${dateFormatted}</td>
-          <td>${branchName}</td>
-          <td>${cashierName}</td>
-          <td><strong>${tx.items ? tx.items.length : 0} items</strong> (${itemsCount} units)</td>
-          <td style="font-weight: 800; color: var(--accent-color);">₱${parseFloat(tx.total || 0).toFixed(2)}</td>
-          <td>${tx.payment_method || 'Cash'}</td>
-          <td>${statusBadge}</td>
-          <td>
-            <div style="display: flex; gap: 6px;">
-              <button type="button" class="btn-secondary" style="padding: 4px 8px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px;" onclick="viewPosTransactionDetails(${tx.id})">
-                <i data-lucide="eye" style="width: 14px; height: 14px;"></i> View
-              </button>
-              <button type="button" class="btn-primary-gold" style="padding: 4px 8px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px;" onclick="reprintPosTransaction(${tx.id})">
-                <i data-lucide="printer" style="width: 14px; height: 14px;"></i> Print
-              </button>
-            </div>
-          </td>
-        </tr>
-      `;
-    }).join(''));
-
-    if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
+    renderPosHistoryTablePage();
   } catch (err) {
     console.error("Error fetching POS transactions:", err);
   }
@@ -10217,7 +10299,7 @@ async function downloadCustomReportPdf() {
 
     const startInput = document.getElementById("rep-filter-start");
     const endInput = document.getElementById("rep-filter-end");
-    const startDate = (startInput && startInput.value) ? startInput.value : "2026-10-14";
+    const startDate = (startInput && startInput.value) ? startInput.value : "2025-10-01";
     const endDate = (endInput && endInput.value) ? endInput.value : formatLocalDate(new Date());
 
     const branchIdStr = store.getSelectedBranchId();

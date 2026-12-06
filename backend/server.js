@@ -15,6 +15,7 @@ const xss = require('xss-clean');
 const rateLimit = require('express-rate-limit');
 const jwt = require('jsonwebtoken');
 const apicache = require('apicache');
+const zlib = require('zlib');
 require('dotenv').config();
 const { runAutoSeeder, generateDayTimes, DATES } = require('./auto_seeder');
 const { runTibungcoSeeder } = require('./tibungco_seeder');
@@ -84,12 +85,30 @@ app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_key_change_in_production';
-// Real-Time Dynamic API Headers: Prevent stale HTTP/CDN caching on live database data
+// Real-Time Dynamic API Headers + Gzip Compression for large payloads
 app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
   res.setHeader('Surrogate-Control', 'no-store');
+
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (acceptEnc.includes('gzip')) {
+    const origJson = res.json.bind(res);
+    res.json = (data) => {
+      const jsonStr = JSON.stringify(data);
+      if (jsonStr && jsonStr.length > 16384) {
+        try {
+          const compressed = zlib.gzipSync(Buffer.from(jsonStr, 'utf8'));
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Vary', 'Accept-Encoding');
+          return res.status(res.statusCode || 200).send(compressed);
+        } catch (e) {}
+      }
+      return origJson(data);
+    };
+  }
   next();
 });
 
@@ -1260,26 +1279,26 @@ app.get('/api/sync', async (req, res) => {
     const inventoryPromise = queryDb("SELECT * FROM bw_inventory ORDER BY id ASC");
 
     const salesSql = bId
-      ? "SELECT * FROM bw_sales WHERE branch_id = $1 ORDER BY date DESC, id DESC LIMIT 50000"
-      : "SELECT * FROM bw_sales ORDER BY date DESC, id DESC LIMIT 50000";
+      ? "SELECT id, product_id, qty, price, date, cashier, branch_id FROM bw_sales WHERE branch_id = $1 ORDER BY date DESC, id DESC LIMIT 120000"
+      : "SELECT id, product_id, qty, price, date, cashier, branch_id FROM bw_sales ORDER BY date DESC, id DESC LIMIT 120000";
     const salesParams = bId ? [bId] : [];
     const salesPromise = queryDb(salesSql, salesParams);
 
     const prodSql = bId
-      ? "SELECT * FROM bw_production WHERE branch_id = $1 ORDER BY date DESC, id DESC LIMIT 10000"
-      : "SELECT * FROM bw_production ORDER BY date DESC, id DESC LIMIT 10000";
+      ? "SELECT * FROM bw_production WHERE branch_id = $1 ORDER BY date DESC, id DESC LIMIT 50000"
+      : "SELECT * FROM bw_production ORDER BY date DESC, id DESC LIMIT 50000";
     const prodParams = bId ? [bId] : [];
     const prodPromise = queryDb(prodSql, prodParams);
 
     const wasteSql = bId
-      ? "SELECT * FROM bw_waste WHERE branch_id = $1 ORDER BY date DESC, id DESC LIMIT 5000"
-      : "SELECT * FROM bw_waste ORDER BY date DESC, id DESC LIMIT 5000";
+      ? "SELECT * FROM bw_waste WHERE branch_id = $1 ORDER BY date DESC, id DESC LIMIT 15000"
+      : "SELECT * FROM bw_waste ORDER BY date DESC, id DESC LIMIT 15000";
     const wasteParams = bId ? [bId] : [];
     const wastePromise = queryDb(wasteSql, wasteParams);
 
     const movSql = bId
-      ? "SELECT * FROM bw_inventory_movements WHERE branch_id = $1 ORDER BY created_at DESC LIMIT 2000"
-      : "SELECT * FROM bw_inventory_movements ORDER BY created_at DESC LIMIT 2000";
+      ? "SELECT * FROM bw_inventory_movements WHERE branch_id = $1 ORDER BY created_at DESC LIMIT 5000"
+      : "SELECT * FROM bw_inventory_movements ORDER BY created_at DESC LIMIT 5000";
     const movParams = bId ? [bId] : [];
     const movementsPromise = queryDb(movSql, movParams);
 
@@ -1967,7 +1986,56 @@ app.post('/api/sales', async (req, res) => {
 
 // --- REAL-TIME POINT OF SALE (POS) API ENDPOINTS ---
 
-// 1. GET ALL POS TRANSACTIONS (WITH ITEMIZED PRODUCTS)
+// 1. GET POS TRANSACTION SUMMARY TOTALS (UNTRUNCATED ACROSS ALL DATES)
+app.get('/api/pos/summary', async (req, res) => {
+  const { branch_id, date, payment_method, status } = req.query;
+  try {
+    let params = [];
+    let conditions = [];
+
+    if (branch_id && branch_id !== 'all') {
+      params.push(parseInt(branch_id));
+      conditions.push(`t.branch_id = $${params.length}`);
+    }
+    if (date) {
+      params.push(date);
+      conditions.push(`t.date = $${params.length}`);
+    }
+    if (payment_method && payment_method !== 'all') {
+      params.push(payment_method);
+      conditions.push(`t.payment_method = $${params.length}`);
+    }
+    if (status && status !== 'all') {
+      params.push(status);
+      conditions.push(`t.status = $${params.length}`);
+    } else {
+      conditions.push(`t.status != 'Voided'`);
+    }
+
+    const whereClause = conditions.length > 0 ? ' WHERE ' + conditions.join(' AND ') : '';
+    const aggRes = await queryDb(
+      `SELECT COUNT(*) as tx_count, COALESCE(SUM(t.total), 0) as total_sales FROM bw_pos_transactions t${whereClause}`,
+      params
+    );
+    const unitsRes = await queryDb(
+      `SELECT COALESCE(SUM(ti.quantity), 0) as total_units
+       FROM bw_pos_transaction_items ti
+       INNER JOIN bw_pos_transactions t ON ti.transaction_id = t.id${whereClause}`,
+      params
+    );
+
+    const txCount = parseInt(aggRes.rows[0]?.tx_count || 0);
+    const totalSales = parseFloat(aggRes.rows[0]?.total_sales || 0);
+    const totalUnits = parseInt(unitsRes.rows[0]?.total_units || 0);
+    const avgOrder = txCount > 0 ? totalSales / txCount : 0;
+
+    res.json({ txCount, totalSales, totalUnits, avgOrder });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 2. GET ALL POS TRANSACTIONS (WITH ITEMIZED PRODUCTS)
 app.get('/api/pos/transactions', async (req, res) => {
   const { branch_id, date, payment_method, status, search, limit } = req.query;
   try {
@@ -1990,6 +2058,11 @@ app.get('/api/pos/transactions', async (req, res) => {
     if (status && status !== 'all') {
       params.push(status);
       conditions.push(`status = $${params.length}`);
+    }
+    if (search && search.trim()) {
+      params.push(`%${search.trim().toLowerCase()}%`);
+      const pIdx = params.length;
+      conditions.push(`(LOWER(transaction_number) LIKE $${pIdx} OR LOWER(cashier) LIKE $${pIdx})`);
     }
 
     if (conditions.length > 0) {

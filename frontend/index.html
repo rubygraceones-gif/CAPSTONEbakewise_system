@@ -1122,6 +1122,17 @@
                   <tbody id="pos-history-tbody"></tbody>
                 </table>
               </div>
+              <div id="pos-history-pagination" style="display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-top: 1px solid var(--border-color); background: #fffdf9;">
+                <button type="button" id="pos-hist-prev-page" class="btn-secondary" style="padding: 6px 14px; font-size: 0.85rem;" onclick="posHistChangePage(-1)">
+                  &lsaquo; Previous
+                </button>
+                <span id="pos-hist-page-info" style="font-size: 0.85rem; color: var(--text-secondary); font-weight: 600;">
+                  Page 1 of 1
+                </span>
+                <button type="button" id="pos-hist-next-page" class="btn-secondary" style="padding: 6px 14px; font-size: 0.85rem;" onclick="posHistChangePage(1)">
+                  Next &rsaquo;
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -2983,7 +2994,7 @@
   <script src="assets/vendor/jspdf.plugin.autotable.min.js"></script>
 
   <!-- Main JavaScript App Logic -->
-  <script src="app.js?v=63"></script>
+  <script src="app.js?v=64"></script>
 </body>
 
 </html>
