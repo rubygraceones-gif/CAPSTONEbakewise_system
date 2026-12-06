@@ -4147,8 +4147,19 @@ function renderRealtimeAlerts() {
         <i data-lucide="trash-2" style="width: 12px; height: 12px; margin-right: 4px;"></i> Log to Waste
       </button>`;
     } else {
-      const safeBatchId = String(a.item.batchId || a.item.batch_id || '').replace(/'/g, "\\'");
-      actionBtnHtml = `<button class="btn-primary" onclick="handleMarkAsRepurposed('${a.product.id}', '${a.product.name.replace(/'/g, "\\'")}', ${a.item.stockLevel}, '${(a.product.repurposeRecipe || 'Repurpose').replace(/'/g, "\\'")}', '${safeBatchId}', ${a.item.branchId})" style="width: auto; padding: 5px 12px; font-size: 0.76rem; background: linear-gradient(135deg, #0284c7, #0369a1); border: none; border-radius: 6px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap;">
+      const safeBatchId = a.item.batchId || a.item.batch_id || `BAT-B${a.item.branchId}-${a.product.id}`;
+      const unitLabel = a.item.unit || a.product.unit || 'pcs';
+      const recipeLabel = a.product.repurposeRecipe || 'Bread Crumbs / Repurpose';
+      actionBtnHtml = `<button type="button" class="btn-primary btn-alert-repurpose"
+        data-inventory-id="${escapeHtml(String(a.item.id || ''))}"
+        data-pid="${escapeHtml(String(a.product.id))}"
+        data-name="${escapeHtml(String(a.product.name))}"
+        data-qty="${parseInt(a.item.stockLevel) || 0}"
+        data-unit="${escapeHtml(String(unitLabel))}"
+        data-recipe="${escapeHtml(String(recipeLabel))}"
+        data-batch="${escapeHtml(String(safeBatchId))}"
+        data-branch="${parseInt(a.item.branchId) || ''}"
+        style="width: auto; padding: 5px 12px; font-size: 0.76rem; background: linear-gradient(135deg, #0284c7, #0369a1); border: none; border-radius: 6px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap;">
         <i data-lucide="refresh-cw" style="width: 12px; height: 12px;"></i> Repurpose
       </button>`;
     }
@@ -4158,11 +4169,26 @@ function renderRealtimeAlerts() {
         <td style="font-size: 0.85rem; font-weight: 600;">${a.branch.name}</td>
         <td style="font-weight: 700;">${a.product.name}</td>
         <td style="font-size: 0.82rem; color: var(--text-secondary);">${expFormatted}</td>
-        <td style="font-weight: 700;">${a.item.stockLevel} pcs</td>
+        <td style="font-weight: 700;">${a.item.stockLevel} ${escapeHtml(a.item.unit || a.product.unit || 'pcs')}</td>
         <td>${actionBtnHtml}</td>
       </tr>
     `;
   }).join(''));
+
+  tbody.querySelectorAll('.btn-alert-repurpose').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      const invId = btn.getAttribute('data-inventory-id') || '';
+      const pid = btn.getAttribute('data-pid') || '';
+      const name = btn.getAttribute('data-name') || pid;
+      const qty = parseInt(btn.getAttribute('data-qty')) || 1;
+      const unit = btn.getAttribute('data-unit') || 'pcs';
+      const recipe = btn.getAttribute('data-recipe') || 'Repurpose';
+      const batchId = btn.getAttribute('data-batch') || `BAT-${pid}`;
+      const branchId = parseInt(btn.getAttribute('data-branch')) || null;
+      openCreateRepurposingModal(batchId, pid, name, qty, unit, recipe, branchId, invId);
+    });
+  });
 
   if (typeof lucide !== 'undefined') lucide.createIcons();
 }
@@ -8294,16 +8320,21 @@ function closeRepurposeRecipeModal() {
 }
 window.closeRepurposeRecipeModal = closeRepurposeRecipeModal;
 
-function openCreateRepurposingModal(batchCode, productId, productName, availableQty, unit, targetRecipe, branchId = null) {
+function openCreateRepurposingModal(batchCode, productId, productName, availableQty, unit, targetRecipe, branchId = null, inventoryId = null) {
   const modal = document.getElementById("create-repurpose-modal");
   const overlay = document.getElementById("create-repurpose-overlay");
   if (!modal || !overlay) return;
 
   const resolvedBranchId = branchId || (store.getSelectedBranchId() !== 'all' ? parseInt(store.getSelectedBranchId()) : null) || getDefaultBranchId();
   modal.dataset.branchId = String(resolvedBranchId);
+  modal.dataset.inventoryId = inventoryId ? String(inventoryId) : '';
 
+  const crInvEl = document.getElementById("cr-inventory-id");
+  if (crInvEl) crInvEl.value = inventoryId ? String(inventoryId) : '';
   document.getElementById("cr-batch-code").value = batchCode;
   document.getElementById("cr-product-id").value = productId;
+  const crBrEl = document.getElementById("cr-branch-id");
+  if (crBrEl) crBrEl.value = String(resolvedBranchId);
   document.getElementById("cr-batch-label").textContent = batchCode;
   document.getElementById("cr-product-name").textContent = productName;
   document.getElementById("cr-available-qty").textContent = `${availableQty} ${unit}`;
@@ -8338,10 +8369,17 @@ async function submitCreateRepurposingProduction() {
   const baker = document.getElementById("cr-baker-input").value.trim() || 'Baker / Staff';
   const modal = document.getElementById("create-repurpose-modal");
   const branchId = (modal && modal.dataset.branchId) ? parseInt(modal.dataset.branchId) : getDefaultBranchId();
+  const inventoryId = (modal && modal.dataset.inventoryId) ? modal.dataset.inventoryId : (document.getElementById("cr-inventory-id")?.value || '');
+  const submitBtn = document.querySelector('#create-repurpose-form button[type="submit"]');
 
   if (!batchCode || !productId || qty <= 0) {
     showToast("Please provide a valid repurposing quantity.", "error");
     return;
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.style.opacity = '0.7';
   }
 
   try {
@@ -8354,7 +8392,8 @@ async function submitCreateRepurposingProduction() {
         quantity: qty,
         target_recipe: recipe,
         branch_id: branchId,
-        batch_id: batchCode
+        batch_id: batchCode,
+        inventory_id: inventoryId || undefined
       })
     });
 
@@ -8362,7 +8401,7 @@ async function submitCreateRepurposingProduction() {
       const data = await res.json();
       const savedCost = data.waste_prevented_cost || (qty * 15);
 
-      // Deduct inventory from local state (exact batch first, then FIFO oldest expiry first — matching backend)
+      // Deduct inventory from local state (exact inventoryId first, then batchCode, then FIFO earliest expiry)
       let rem = qty;
       const matchingInv = (store._inventory || [])
         .filter(item => {
@@ -8370,6 +8409,8 @@ async function submitCreateRepurposingProduction() {
           return (item.productId === productId || String(item.productId) === String(productId)) && itemBranch === branchId && (parseInt(item.stockLevel) || 0) > 0;
         })
         .sort((a, b) => {
+          if (inventoryId && String(a.id) === String(inventoryId) && String(b.id) !== String(inventoryId)) return -1;
+          if (inventoryId && String(b.id) === String(inventoryId) && String(a.id) !== String(inventoryId)) return 1;
           const aBatch = String(a.batchId || a.batch_id || '');
           const bBatch = String(b.batchId || b.batch_id || '');
           if (aBatch === batchCode && bBatch !== batchCode) return -1;
@@ -8387,13 +8428,13 @@ async function submitCreateRepurposingProduction() {
       });
       store.save("bakewise_v2_inventory", store._inventory);
 
-      // Add repurposed production order
+      // Add repurposed production order with local date
       store._production.unshift({
         id: Date.now(),
         productId: productId,
         planned: qty,
         actual: qty,
-        date: new Date().toISOString().split('T')[0],
+        date: formatLocalDate(new Date()),
         baker: baker,
         status: 'In Progress',
         code: `REP-B${branchId}-${productId}-${Date.now().toString().slice(-4)}`,
@@ -8402,17 +8443,16 @@ async function submitCreateRepurposingProduction() {
       store.save("bakewise_v2_production", store._production);
       store.commitAll();
 
-      showToast(`Batch ${batchCode} (${qty} pcs) successfully converted into "${recipe}". Prevented waste value: ₱${savedCost.toFixed(2)}`, "success");
+      showToast(`Batch ${batchCode} (${qty}) successfully converted into "${recipe}". Prevented waste value: ₱${savedCost.toFixed(2)}`, "success");
       closeCreateRepurposeModal();
 
-      // Refresh relevant UI panes immediately, then re-sync with live DB
+      // Immediate UI refresh across Dashboard, Inventory, Production, and active views
       if (typeof refreshDashboard === 'function') refreshDashboard();
       if (typeof renderRealtimeAlerts === 'function') renderRealtimeAlerts();
       if (typeof refreshInventoryPane === 'function') refreshInventoryPane();
       if (typeof refreshProductionPane === 'function') refreshProductionPane();
       if (typeof refreshWastePane === 'function') refreshWastePane();
       await renderRepurposingAlerts(false);
-      await renderBakeRecommendations(false);
       if (typeof store.syncWithBackend === 'function') {
         await store.syncWithBackend();
         if (typeof refreshDashboard === 'function') refreshDashboard();
@@ -8425,6 +8465,11 @@ async function submitCreateRepurposingProduction() {
   } catch (err) {
     console.error("Error creating repurposing production:", err);
     showToast(`Error: ${err.message}`, "error");
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.style.opacity = '1';
+    }
   }
 }
 window.submitCreateRepurposingProduction = submitCreateRepurposingProduction;

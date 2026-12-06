@@ -2600,7 +2600,7 @@ app.get('/api/repurpose/recipes', (req, res) => {
 });
 
 app.post('/api/repurpose', async (req, res) => {
-  const { product_id, product_name, quantity, target_recipe, branch_id, batch_id } = req.body;
+  const { product_id, product_name, quantity, target_recipe, branch_id, batch_id, inventory_id } = req.body;
 
   if (!product_id || !quantity) {
     return res.status(400).json({ error: "Product ID and quantity are required." });
@@ -2611,15 +2611,16 @@ app.post('/api/repurpose', async (req, res) => {
   const pName = product_name || product_id;
   const recipe = target_recipe || "Repurposed Recipe";
   const bIdStr = String(batch_id || `batch_${Date.now()}`);
+  const invIdNum = parseInt(inventory_id) || 0;
 
   try {
     const phNow = getPhilippineNow();
 
     // 1. Food safety validation: verify batch is not expired
-    if (batch_id) {
+    if (batch_id || invIdNum) {
       const batchCheck = await queryDb(
-        "SELECT id, expiry_date, expiry_time, status, stock_level FROM bw_inventory WHERE (batch_id = $1 OR id = $2) LIMIT 1",
-        [String(batch_id), parseInt(batch_id) || 0]
+        "SELECT id, expiry_date, expiry_time, status, stock_level FROM bw_inventory WHERE (id = $1 OR batch_id = $2 OR id = $3) LIMIT 1",
+        [invIdNum, String(batch_id || ''), parseInt(batch_id) || 0]
       );
       if (batchCheck.rows && batchCheck.rows.length > 0) {
         const bRow = batchCheck.rows[0];
@@ -2636,10 +2637,10 @@ app.post('/api/repurpose', async (req, res) => {
 
     const altPid = String(product_id).startsWith('p') ? String(product_id).substring(1) : `p${product_id}`;
     
-    // Deduct stock from matching inventory items (exact batch_id first, then FIFO earliest expiry)
+    // Deduct stock from matching inventory items (exact inventory_id first, then batch_id, then FIFO earliest expiry)
     const invRes = await queryDb(
-      "SELECT id, stock_level FROM bw_inventory WHERE (product_id = $1 OR product_id = $2) AND branch_id = $3 AND stock_level > 0 ORDER BY CASE WHEN batch_id = $4 THEN 0 ELSE 1 END, expiry_date ASC, id ASC",
-      [String(product_id), String(altPid), bId, bIdStr]
+      "SELECT id, stock_level FROM bw_inventory WHERE (product_id = $1 OR product_id = $2) AND branch_id = $3 AND stock_level > 0 ORDER BY CASE WHEN id = $5 THEN 0 WHEN batch_id = $4 THEN 1 ELSE 2 END, expiry_date ASC, id ASC",
+      [String(product_id), String(altPid), bId, bIdStr, invIdNum]
     );
 
     let remainingToDeduct = qtyNum;
