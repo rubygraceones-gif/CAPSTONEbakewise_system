@@ -7,7 +7,7 @@
  */
 
 const { generateDayTimes } = require('./auto_seeder');
-const { generateDayWasteRows } = require('./waste_seeder_helper');
+const { generateDayWasteRows, createMixedRng, getDemandFactor } = require('./waste_seeder_helper');
 
 const TIBUNGCO_PRODUCTS = [
   // Breads & Loaves (9)
@@ -165,10 +165,16 @@ async function runTibungcoSeeder(queryDb) {
   try { await queryDb("DELETE FROM bw_inventory_movements WHERE branch_id = $1", [branchId]); } catch (e) {}
   try { await queryDb("DELETE FROM bw_repurpose_logs WHERE branch_id = $1", [branchId]); } catch (e) {}
 
-  // Build weighted product picker pool
+  // Build weighted product picker pool + Bread / Other sub-pools for natural bakery basket mix
   const weightedPool = [];
+  const breadPool = [];
+  const otherPool = [];
   for (const p of TIBUNGCO_PRODUCTS) {
-    for (let w = 0; w < p.weight; w++) weightedPool.push(p);
+    for (let w = 0; w < p.weight; w++) {
+      weightedPool.push(p);
+      if (p.category === 'Bread') breadPool.push(p);
+      else otherPool.push(p);
+    }
   }
 
   const dates = getDateRange(); // 433 days: 2025-10-01 to 2026-12-07
@@ -202,12 +208,12 @@ async function runTibungcoSeeder(queryDb) {
       const dayObj = new Date(`${dateStr}T00:00:00+08:00`);
       const dow = dayObj.getDay(); // 0 Sun, 6 Sat
       const isWeekend = (dow === 0 || dow === 6);
-      const dayRng = createRng(910000 + dayIdx * 7919 + branchId * 31);
+      const demandFactor = getDemandFactor(dateStr, dow);
+      const dayRng = createMixedRng(dayIdx + 1, branchId, 991);
 
       // Minimum 50 daily sales (50 - 57/day, slightly lower than Lasang's 55 - 68/day)
-      const txCount = isWeekend
-        ? (54 + Math.floor(dayRng() * 4)) // 54 - 57
-        : (50 + Math.floor(dayRng() * 5)); // 50 - 54
+      const normFactor = Math.max(0, Math.min(1, (demandFactor - 0.72) / (1.44 * 1.12 - 0.72)));
+      const txCount = Math.min(57, Math.max(50, Math.round(50 + normFactor * 7 + (dayRng() - 0.5) * 0.8)));
 
       if (txCount < minDaily) minDaily = txCount;
       if (txCount > maxDaily) maxDaily = txCount;
@@ -228,19 +234,22 @@ async function runTibungcoSeeder(queryDb) {
       let dayRevenue = 0;
 
       for (let txSeq = 1; txSeq <= txCount; txSeq++) {
-        const rng = createRng((dayIdx + 1) * 200000 + branchId * 1000 + txSeq);
+        const rng = createMixedRng(dayIdx + 1, txSeq, branchId);
         const timeStr = dayTimes[txSeq - 1];
         const createdAt = `${dateStr} ${timeStr}`;
         const txNum = `POS-B${branchId}-${dateClean}-${String(txSeq).padStart(3, '0')}`;
 
-        // 1 to 2 distinct products per transaction
-        const numLines = rng() < 0.72 ? 1 : (rng() < 0.96 ? 2 : 3);
+        // 1 to 2 distinct products per transaction scaled with weekday/weekend demand
+        const twoLineProb = Math.min(0.88, Math.max(0.15, (demandFactor - 0.55) * 0.88));
+        const numLines = rng() < twoLineProb ? 2 : 1;
         const chosenIds = new Set();
         const selectedItems = [];
         let subtotal = 0;
 
         for (let l = 0; l < numLines; l++) {
-          let p = weightedPool[Math.floor(rng() * weightedPool.length)];
+          const useBread = l === 0 ? (rng() < 0.75) : (rng() < 0.40);
+          const pool = useBread ? breadPool : otherPool;
+          let p = pool[Math.floor(rng() * pool.length)];
           let tries = 0;
           while (chosenIds.has(p.id) && tries < 10) {
             p = weightedPool[Math.floor(rng() * weightedPool.length)];
@@ -251,9 +260,10 @@ async function runTibungcoSeeder(queryDb) {
 
           let qty = 1;
           if (p.category === 'Bread' || p.category === 'Pastries') {
-            qty = rng() < 0.65 ? 1 : (rng() < 0.92 ? 2 : 3);
+            const pack2Prob = Math.min(0.85, Math.max(0.10, (demandFactor - 0.60) * 0.90));
+            qty = rng() < pack2Prob ? 2 : 1;
           } else if (p.category === 'Cookies') {
-            qty = rng() < 0.80 ? 1 : 2;
+            qty = rng() < (0.18 * demandFactor) ? 2 : 1;
           }
 
           const lineSubtotal = Math.round(qty * p.price * 100) / 100;

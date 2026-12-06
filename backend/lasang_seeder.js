@@ -7,7 +7,7 @@
  */
 
 const { generateDayTimes } = require('./auto_seeder');
-const { generateDayWasteRows } = require('./waste_seeder_helper');
+const { generateDayWasteRows, createMixedRng, getDemandFactor } = require('./waste_seeder_helper');
 
 const LASANG_PRODUCTS = [
   // Daily Breads & Loaves (11)
@@ -181,10 +181,16 @@ async function runLasangSeeder(queryDb) {
   try { await queryDb("DELETE FROM bw_inventory_movements WHERE branch_id = $1", [branchId]); } catch (e) {}
   try { await queryDb("DELETE FROM bw_repurpose_logs WHERE branch_id = $1", [branchId]); } catch (e) {}
 
-  // Build weighted product picker pool
+  // Build weighted product picker pool + Bread / Other sub-pools for natural bakery basket mix
   const weightedPool = [];
+  const breadPool = [];
+  const otherPool = [];
   for (const p of LASANG_PRODUCTS) {
-    for (let w = 0; w < p.weight; w++) weightedPool.push(p);
+    for (let w = 0; w < p.weight; w++) {
+      weightedPool.push(p);
+      if (p.category === 'Bread') breadPool.push(p);
+      else otherPool.push(p);
+    }
   }
 
   const dates = getLasangDateRange(); // 433 days: 2025-10-01 to 2026-12-07
@@ -218,12 +224,12 @@ async function runLasangSeeder(queryDb) {
       const dayObj = new Date(`${dateStr}T00:00:00+08:00`);
       const dow = dayObj.getDay(); // 0 Sun, 6 Sat
       const isWeekend = (dow === 0 || dow === 6);
-      const dayRng = createRng(520000 + dayIdx * 6311 + branchId * 17);
+      const demandFactor = getDemandFactor(dateStr, dow);
+      const dayRng = createMixedRng(dayIdx + 1, branchId, 991);
 
-      // Guaranteed 55 - 68 sales per day in Lasang (>= 55 daily minimum, higher than Tibungco 1)
-      const txCount = isWeekend
-        ? (61 + Math.floor(dayRng() * 8)) // 61 - 68
-        : (55 + Math.floor(dayRng() * 7)); // 55 - 61
+      // Guaranteed 55 - 68 sales per day in Lasang aligned with natural bakery weekday/weekend rhythm
+      const normFactor = Math.max(0, Math.min(1, (demandFactor - 0.72) / (1.44 * 1.12 - 0.72)));
+      const txCount = Math.min(68, Math.max(55, Math.round(55 + normFactor * 13 + (dayRng() - 0.5) * 0.8)));
 
       if (txCount < minDaily) minDaily = txCount;
       if (txCount > maxDaily) maxDaily = txCount;
@@ -244,19 +250,22 @@ async function runLasangSeeder(queryDb) {
       let dayRevenue = 0;
 
       for (let txSeq = 1; txSeq <= txCount; txSeq++) {
-        const rng = createRng((dayIdx + 1) * 300000 + branchId * 1000 + txSeq);
+        const rng = createMixedRng(dayIdx + 1, txSeq, branchId);
         const timeStr = dayTimes[txSeq - 1];
         const createdAt = `${dateStr} ${timeStr}`;
         const txNum = `POS-B${branchId}-${dateClean}-${String(txSeq).padStart(3, '0')}`;
 
-        // 1 to 2 items per customer purchase (occasional 3)
-        const numLines = rng() < 0.62 ? 1 : (rng() < 0.94 ? 2 : 3);
+        // 1 to 2 items per customer purchase scaled with weekend/payday demand
+        const twoLineProb = Math.min(0.88, Math.max(0.15, (demandFactor - 0.55) * 0.88));
+        const numLines = rng() < twoLineProb ? 2 : 1;
         const chosenIds = new Set();
         const selectedItems = [];
         let subtotal = 0;
 
         for (let l = 0; l < numLines; l++) {
-          let p = weightedPool[Math.floor(rng() * weightedPool.length)];
+          const useBread = l === 0 ? (rng() < 0.75) : (rng() < 0.40);
+          const pool = useBread ? breadPool : otherPool;
+          let p = pool[Math.floor(rng() * pool.length)];
           let tries = 0;
           while (chosenIds.has(p.id) && tries < 10) {
             p = weightedPool[Math.floor(rng() * weightedPool.length)];
@@ -267,9 +276,10 @@ async function runLasangSeeder(queryDb) {
 
           let qty = 1;
           if (p.category === 'Bread' || p.category === 'Pastries') {
-            qty = rng() < 0.55 ? 1 : (rng() < 0.88 ? 2 : 3);
+            const pack2Prob = Math.min(0.85, Math.max(0.10, (demandFactor - 0.60) * 0.90));
+            qty = rng() < pack2Prob ? 2 : 1;
           } else if (p.category === 'Cookies') {
-            qty = rng() < 0.75 ? 1 : 2;
+            qty = rng() < (0.18 * demandFactor) ? 2 : 1;
           }
 
           const lineSubtotal = Math.round(qty * p.price * 100) / 100;

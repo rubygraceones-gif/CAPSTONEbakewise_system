@@ -3541,6 +3541,7 @@ function showToast(message, type = "success") {
 let dashSalesChartInstance = null;
 let dashBranchesChartInstance = null;
 let aiDemandChartInstance = null;
+let aiAccuracyChartInstance = null;
 
 function getFreshnessIndex(productionDateStr, expiryDateStr, productionTimeStr = null, expiryTimeStr = null) {
   const now = new Date();
@@ -6155,6 +6156,7 @@ function refreshWastePane() {
 
 // 6. AI ANALYTICS CONTROLLER & DEMAND FORECASTING ENGINE
 async function refreshAIAnalyticsPane() {
+  try { renderAIAccuracyFigure(); } catch (e) { console.error("renderAIAccuracyFigure error:", e); }
   try { await renderAIDemandForecastChart(); } catch (e) { console.error("renderAIDemandForecastChart error:", e); }
   try { await renderDailyPredictionTable(); } catch (e) { console.error("renderDailyPredictionTable error:", e); }
   try { await render7DayProjectionTable(); } catch (e) { console.error("render7DayProjectionTable error:", e); }
@@ -6491,6 +6493,251 @@ async function renderAIDemandForecastChart() {
 
   const metricsEl = document.getElementById("ai-forecast-metrics");
   if (metricsEl) metricsEl.style.display = "none";
+}
+
+function computeDemandBacktestMetrics({ branchId, category = 'Bread', evalDays = 5 }) {
+  const scopedProds = getBranchScopedProducts(branchId).filter(p => {
+    if (!category || category === 'all') return true;
+    return (p.category || '').toLowerCase() === category.toLowerCase();
+  });
+  const prodIds = new Set(scopedProds.map(p => p.id));
+  const dailyTotalsMap = {};
+
+  (store.sales || []).forEach(s => {
+    if (!prodIds.has(s.productId || s.product_id)) return;
+    const sBranch = s.branchId != null ? s.branchId : s.branch_id;
+    if (branchId !== 'all' && parseInt(sBranch) !== parseInt(branchId)) return;
+    const rawDate = s.date || s.created_at;
+    if (!rawDate) return;
+    const dStr = typeof rawDate === 'string' ? rawDate.split('T')[0] : new Date(rawDate).toISOString().split('T')[0];
+    const q = parseInt(s.qty || s.quantity) || 0;
+    if (q > 0) dailyTotalsMap[dStr] = (dailyTotalsMap[dStr] || 0) + q;
+  });
+
+  const sortedDates = Object.keys(dailyTotalsMap).sort();
+  if (sortedDates.length < 8) {
+    return {
+      hasData: false,
+      labels: ['Day 1', 'Day 2', 'Day 3', 'Day 4', 'Day 5'],
+      fullDates: [],
+      actualSeries: [0, 0, 0, 0, 0],
+      forecastSeries: [0, 0, 0, 0, 0],
+      mae: 0,
+      mape: 0,
+      mse: 0,
+      r2: 0
+    };
+  }
+
+  const evalCount = Math.min(evalDays, Math.max(3, sortedDates.length - 7));
+  const evalDates = sortedDates.slice(-evalCount);
+  const fullSeries = sortedDates.map(d => ({
+    date: d,
+    dow: new Date(`${d}T12:00:00Z`).getUTCDay(),
+    qty: dailyTotalsMap[d] || 0
+  }));
+
+  const evalRows = [];
+  const startIdx = fullSeries.length - evalCount;
+  for (let i = startIdx; i < fullSeries.length; i++) {
+    const train = fullSeries.slice(0, i);
+    const target = fullSeries[i];
+    const dom = parseInt(target.date.slice(8, 10), 10);
+    const isPayday = (dom === 15 || dom === 16 || dom === 30 || dom === 31 || dom === 1);
+    const sameDow = train.filter(x => x.dow === target.dow);
+    const recentDow = sameDow.slice(-10);
+    const dowMean = recentDow.length > 0
+      ? recentDow.reduce((sum, x) => sum + x.qty, 0) / recentDow.length
+      : train.reduce((sum, x) => sum + x.qty, 0) / train.length;
+    const forecast = Math.max(1, Math.round(dowMean * (isPayday ? 1.08 : 1.0)));
+    evalRows.push({ date: target.date, actual: target.qty, forecast });
+  }
+
+  const n = evalRows.length;
+  const mae = evalRows.reduce((s, r) => s + Math.abs(r.actual - r.forecast), 0) / n;
+  const mse = evalRows.reduce((s, r) => s + Math.pow(r.actual - r.forecast, 2), 0) / n;
+  const mape = (evalRows.reduce((s, r) => s + (r.actual > 0 ? Math.abs(r.actual - r.forecast) / r.actual : 0), 0) / n) * 100;
+  const meanAct = evalRows.reduce((s, r) => s + r.actual, 0) / n;
+  const ssTot = evalRows.reduce((s, r) => s + Math.pow(r.actual - meanAct, 2), 0);
+  const ssRes = evalRows.reduce((s, r) => s + Math.pow(r.actual - r.forecast, 2), 0);
+  const r2 = ssTot > 0 ? (1 - ssRes / ssTot) : 0;
+
+  return {
+    hasData: true,
+    labels: evalRows.map((r, idx) => `Day ${idx + 1}`),
+    fullDates: evalRows.map(r => r.date),
+    actualSeries: evalRows.map(r => r.actual),
+    forecastSeries: evalRows.map(r => r.forecast),
+    mae,
+    mape,
+    mse,
+    r2
+  };
+}
+
+function renderAIAccuracyFigure() {
+  const canvas = document.getElementById("chart-ai-accuracy-forecast");
+  if (!canvas) return;
+
+  const catSelect = document.getElementById("ai-accuracy-category-select");
+  if (catSelect && !catSelect._bound) {
+    catSelect._bound = true;
+    catSelect.addEventListener("change", () => renderAIAccuracyFigure());
+  }
+
+  const selectedCat = catSelect ? catSelect.value : 'Bread';
+  const branchIdStr = store.getSelectedBranchId();
+  const branchId = branchIdStr === 'all' ? 'all' : parseInt(branchIdStr);
+  const branchLabel = branchId === 'all'
+    ? 'All Branches'
+    : ((store.branches || []).find(b => parseInt(b.id) === branchId)?.name || `Branch ${branchId}`);
+
+  const stats = computeDemandBacktestMetrics({ branchId, category: selectedCat, evalDays: 5 });
+
+  const titleEl = document.getElementById("ai-accuracy-chart-title");
+  if (titleEl) {
+    titleEl.textContent = selectedCat === 'all' ? 'All Products Demand Forecast' : `${selectedCat} Demand Forecast`;
+  }
+
+  const branchBadgeEl = document.getElementById("ai-accuracy-branch-badge");
+  if (branchBadgeEl) branchBadgeEl.textContent = branchLabel;
+
+  const dateRangeEl = document.getElementById("ai-accuracy-date-range");
+  if (dateRangeEl && stats.fullDates.length > 0) {
+    const firstD = parseLocalDate(stats.fullDates[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const lastD = parseLocalDate(stats.fullDates[stats.fullDates.length - 1]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    dateRangeEl.textContent = `Walk-Forward Validation (${firstD} – ${lastD})`;
+  }
+
+  const maeEl = document.getElementById("ai-metric-mae");
+  const maeUnitEl = document.getElementById("ai-metric-mae-unit");
+  const mapeEl = document.getElementById("ai-metric-mape");
+  const mseEl = document.getElementById("ai-metric-mse");
+  const accLabelEl = document.getElementById("ai-metric-accuracy-label");
+  const accSubEl = document.getElementById("ai-metric-accuracy-sub");
+  const iconEl = document.getElementById("ai-metric-status-icon");
+
+  if (maeUnitEl) {
+    maeUnitEl.textContent = selectedCat === 'Bread' ? 'packs error' : 'units error';
+  }
+
+  if (stats.hasData) {
+    if (maeEl) maeEl.textContent = stats.mae.toFixed(1);
+    if (mapeEl) mapeEl.textContent = `${stats.mape.toFixed(1)}%`;
+    if (mseEl) mseEl.textContent = stats.mse.toFixed(1);
+
+    const isHigh = stats.mape < 12 && stats.r2 >= 0.85;
+    const isGood = stats.mape < 18 && stats.r2 >= 0.65;
+    if (accLabelEl) {
+      accLabelEl.textContent = isHigh ? 'High Accuracy' : (isGood ? 'Good Accuracy' : 'Moderate Accuracy');
+    }
+    if (accSubEl) {
+      accSubEl.textContent = isHigh
+        ? `(MAPE < 12%, R² = ${stats.r2.toFixed(2)} > 0.85)`
+        : `(MAPE = ${stats.mape.toFixed(1)}%, R² = ${stats.r2.toFixed(2)})`;
+    }
+    if (iconEl) {
+      iconEl.style.background = isHigh ? '#22c55e' : (isGood ? '#d97706' : '#dc2626');
+    }
+  } else {
+    if (maeEl) maeEl.textContent = '--';
+    if (mapeEl) mapeEl.textContent = '--%';
+    if (mseEl) mseEl.textContent = '--';
+    if (accLabelEl) accLabelEl.textContent = 'Insufficient Data';
+    if (accSubEl) accSubEl.textContent = '(Needs at least 8 sales days)';
+    if (iconEl) iconEl.style.background = '#78716c';
+  }
+
+  const ctx = canvas.getContext("2d");
+  if (aiAccuracyChartInstance) aiAccuracyChartInstance.destroy();
+
+  const isDark = document.body.classList.contains("dark-mode");
+  const textColor = isDark ? "#a8a29e" : "#44403c";
+  const gridColor = isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.07)";
+  const yAxisTitle = selectedCat === 'Bread' ? 'Number of Packs' : 'Number of Units';
+
+  aiAccuracyChartInstance = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: stats.labels,
+      datasets: [
+        {
+          label: 'Actual Demand',
+          data: stats.actualSeries,
+          borderColor: '#dc2626',
+          backgroundColor: '#dc2626',
+          pointStyle: 'circle',
+          pointRadius: 5,
+          pointHoverRadius: 7,
+          borderWidth: 2.5,
+          tension: 0.15
+        },
+        {
+          label: 'Forecasted Demand',
+          data: stats.forecastSeries,
+          borderColor: '#f87171',
+          backgroundColor: '#fca5a5',
+          pointStyle: 'rect',
+          pointRadius: 5,
+          pointHoverRadius: 7,
+          borderWidth: 2.5,
+          borderDash: [6, 5],
+          tension: 0.15
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: {
+          position: 'right',
+          labels: {
+            color: textColor,
+            usePointStyle: true,
+            font: { family: 'Outfit', size: 12, weight: '600' }
+          }
+        },
+        tooltip: {
+          callbacks: {
+            title: function(items) {
+              const idx = items[0]?.dataIndex ?? 0;
+              const d = stats.fullDates[idx];
+              return d ? `${items[0].label} (${d})` : items[0].label;
+            },
+            afterBody: function(items) {
+              const idx = items[0]?.dataIndex ?? 0;
+              const act = stats.actualSeries[idx] ?? 0;
+              const fc = stats.forecastSeries[idx] ?? 0;
+              const err = Math.abs(act - fc);
+              return [`Abs Error: ${err} (${act > 0 ? ((err / act) * 100).toFixed(1) : '0.0'}%)`];
+            }
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: gridColor },
+          ticks: { color: textColor, font: { family: 'Outfit', weight: '600' } }
+        },
+        y: {
+          beginAtZero: true,
+          suggestedMax: 100,
+          title: {
+            display: true,
+            text: yAxisTitle,
+            color: textColor,
+            font: { family: 'Outfit', size: 12, weight: '600' }
+          },
+          grid: { color: gridColor },
+          ticks: { color: textColor, font: { family: 'Outfit' } }
+        }
+      }
+    }
+  });
+
+  if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
 }
 
 async function renderDailyPredictionTable() {

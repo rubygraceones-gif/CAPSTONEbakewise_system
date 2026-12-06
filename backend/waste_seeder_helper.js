@@ -22,6 +22,25 @@ const AI_ERA_REASONS = [
   'Evening Cooling / Slicing Scrap'
 ];
 
+function createMixedRng(a, b, c) {
+  let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h = h ^ (h >>> 16);
+  let s = (Math.abs(h) % 2147483646) + 1;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
+function getDemandFactor(dateStr, dow) {
+  // Authentic bakery demand curve: softer Mon/Tue, building mid-week, strong Fri-Sun + payday surge
+  const dowMult = [1.36, 0.72, 0.78, 0.90, 1.02, 1.24, 1.44][dow];
+  const dayOfMonth = parseInt(dateStr.slice(8, 10), 10);
+  const paydayBoost = (dayOfMonth === 15 || dayOfMonth === 16 || dayOfMonth === 30 || dayOfMonth === 31 || dayOfMonth === 1) ? 1.12 : 1.0;
+  return dowMult * paydayBoost;
+}
+
 function generateDayWasteRows({ products, branchId, dateStr, dayIdx, dayRevenue, wasteTimeStr, createRng }) {
   const rng = createRng((dayIdx + 1) * 700003 + branchId * 911);
   const isPreAiEra = dateStr <= '2026-10-14';
@@ -152,4 +171,4 @@ function generateDayWasteRows({ products, branchId, dateStr, dayIdx, dayRevenue,
   return { rows, dayWastedByProduct, totalWasteCost };
 }
 
-module.exports = { generateDayWasteRows };
+module.exports = { generateDayWasteRows, createMixedRng, getDemandFactor };

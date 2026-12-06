@@ -1724,6 +1724,87 @@
              PANE: ARTIFICIAL INTELLIGENCE ANALYTICS VIEW
              ==================================================================== -->
         <section class="view-pane" id="pane-ai-analytics">
+          <!-- FIGURE: Forecast Result in BakeWise (Actual vs. Forecasted Demand & MAE / MAPE / MSE) -->
+          <div class="panel-card" id="ai-forecast-accuracy-figure" style="padding: 0; overflow: hidden; margin-bottom: 24px; border: 1.5px solid rgba(185, 28, 28, 0.35);">
+            <div style="background: linear-gradient(135deg, #b91c1c, #991b1b); color: #ffffff; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <i data-lucide="activity" style="width: 19px; height: 19px; color: #fecaca;"></i>
+                <h2 style="margin: 0; font-size: 1.05rem; font-weight: 700; color: #ffffff; letter-spacing: 0.01em;">
+                  Forecast Result in BakeWise
+                </h2>
+              </div>
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <span id="ai-accuracy-date-range" style="font-size: 0.78rem; color: #fee2e2; font-weight: 500;">Walk-Forward Validation</span>
+                <select id="ai-accuracy-category-select" style="padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.35); background: rgba(255,255,255,0.14); color: #ffffff; font-size: 0.8rem; font-weight: 600; cursor: pointer;">
+                  <option value="Bread" style="color: #1c1917;" selected>Bread Demand</option>
+                  <option value="all" style="color: #1c1917;">All Categories</option>
+                  <option value="Pastries" style="color: #1c1917;">Pastries</option>
+                  <option value="Cookies" style="color: #1c1917;">Cookies</option>
+                  <option value="Cakes" style="color: #1c1917;">Cakes</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 20px; padding: 20px; align-items: stretch;">
+              <!-- Left Column: Actual vs Forecasted Demand Chart -->
+              <div style="display: flex; flex-direction: column; justify-content: space-between; min-width: 0;">
+                <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; gap: 8px; flex-wrap: wrap;">
+                  <h3 id="ai-accuracy-chart-title" style="margin: 0; font-size: 0.96rem; font-weight: 700; color: var(--text-primary);">
+                    Bread Demand Forecast
+                  </h3>
+                  <span style="font-size: 0.75rem; color: var(--text-secondary);">Actual vs. Forecasted Demand (Last 5 Days)</span>
+                </div>
+                <div style="position: relative; height: 215px; width: 100%;">
+                  <canvas id="chart-ai-accuracy-forecast"></canvas>
+                </div>
+              </div>
+
+              <!-- Right Column: Accuracy Metrics Summary Card -->
+              <div style="background: rgba(254, 226, 226, 0.42); border: 1px solid rgba(220, 38, 38, 0.22); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <h3 style="margin: 0; font-size: 0.95rem; font-weight: 700; color: #b91c1c;">
+                    Accuracy Metrics (BakeWise)
+                  </h3>
+                  <span id="ai-accuracy-branch-badge" style="font-size: 0.72rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: rgba(185, 28, 28, 0.12); color: #991b1b;">
+                    All Branches
+                  </span>
+                </div>
+
+                <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;">
+                  <div title="Mean Absolute Error: Average absolute difference between forecasted and actual demand." style="background: var(--bg-surface, #ffffff); border: 1px solid rgba(220, 38, 38, 0.16); border-radius: 10px; padding: 12px 8px; text-align: center;">
+                    <div style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary); letter-spacing: 0.04em;">MAE</div>
+                    <div id="ai-metric-mae" style="font-size: 1.45rem; font-weight: 800; color: var(--text-primary); margin-top: 4px; line-height: 1.15;">--</div>
+                    <div id="ai-metric-mae-unit" style="font-size: 0.7rem; color: var(--text-muted); margin-top: 3px;">packs error</div>
+                  </div>
+                  <div title="Mean Absolute Percentage Error: Average percentage forecast deviation from actual sales." style="background: var(--bg-surface, #ffffff); border: 1px solid rgba(220, 38, 38, 0.16); border-radius: 10px; padding: 12px 8px; text-align: center;">
+                    <div style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary); letter-spacing: 0.04em;">MAPE</div>
+                    <div id="ai-metric-mape" style="font-size: 1.45rem; font-weight: 800; color: var(--text-primary); margin-top: 4px; line-height: 1.15;">--%</div>
+                    <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 3px;">avg % error</div>
+                  </div>
+                  <div title="Mean Squared Error: Average squared prediction error (penalizes larger misses)." style="background: var(--bg-surface, #ffffff); border: 1px solid rgba(220, 38, 38, 0.16); border-radius: 10px; padding: 12px 8px; text-align: center;">
+                    <div style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary); letter-spacing: 0.04em;">MSE</div>
+                    <div id="ai-metric-mse" style="font-size: 1.45rem; font-weight: 800; color: var(--text-primary); margin-top: 4px; line-height: 1.15;">--</div>
+                    <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 3px;">sq. error</div>
+                  </div>
+                </div>
+
+                <div style="display: flex; align-items: center; gap: 12px; padding-top: 4px;">
+                  <div id="ai-metric-status-icon" style="width: 34px; height: 34px; border-radius: 999px; background: #22c55e; color: #ffffff; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                    <i data-lucide="check" style="width: 18px; height: 18px; stroke-width: 3;"></i>
+                  </div>
+                  <div style="min-width: 0;">
+                    <div id="ai-metric-accuracy-label" style="font-size: 1rem; font-weight: 800; color: var(--text-primary); line-height: 1.2;">High Accuracy</div>
+                    <div id="ai-metric-accuracy-sub" style="font-size: 0.78rem; font-style: italic; color: var(--text-secondary); margin-top: 2px;">(MAPE &lt; 12%, R² &gt; 0.85)</div>
+                  </div>
+                </div>
+
+                <div style="font-size: 0.72rem; color: var(--text-secondary); border-top: 1px dashed rgba(185, 28, 28, 0.22); padding-top: 8px; line-height: 1.4;">
+                  <strong>Formula:</strong> MAE = avg |Actual − Forecast| &bull; MAPE = avg |Error| / Actual &bull; MSE = avg (Actual − Forecast)&sup2;
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- TABLE 1: Next-Day (Tomorrow's) Daily Prediction Table -->
           <div class="panel-card" style="margin-bottom: 24px;">
             <div class="panel-card-header"
@@ -2994,7 +3075,7 @@
   <script src="assets/vendor/jspdf.plugin.autotable.min.js"></script>
 
   <!-- Main JavaScript App Logic -->
-  <script src="app.js?v=65"></script>
+  <script src="app.js?v=66"></script>
 </body>
 
 </html>
