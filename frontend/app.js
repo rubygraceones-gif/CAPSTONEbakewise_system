@@ -2557,9 +2557,14 @@ function populateSelectDropdowns() {
     placeholder: "Search branch...",
     items: branchFilterItems,
     roleScoped: true,
-    onChange: (val) => {
+    onChange: async (val) => {
       store.setSelectedBranchId(val);
       if (typeof refreshActiveView === 'function') refreshActiveView();
+      if (store.isBackendOnline && typeof store.syncWithBackend === 'function') {
+        try {
+          await store.syncWithBackend();
+        } catch (e) {}
+      }
     }
   });
 
@@ -3642,7 +3647,22 @@ function refreshDashboard() {
         salesTrendEl.className = 'stats-trend up';
         salesTrendEl.innerHTML = `<span>+100% vs yesterday</span>`;
       }
-      setSafeHtml(document.getElementById("dash-sales-insight"), '<i data-lucide="sparkles" style="width: 14px; height: 14px;"></i><span>Daily transactions recorded: 250 sales. Performance tracking steady.</span>');
+      const todaySalesLines = store.sales.filter(s => s.date === latestDateStr && (branchId === 'all' || (s.branchId != null ? s.branchId : s.branch_id) == branchId));
+      const todayUnits = todaySalesLines.reduce((sum, s) => sum + (parseInt(s.qty) || 0), 0);
+      const dashSalesInsightEl = document.getElementById("dash-sales-insight");
+      setSafeHtml(dashSalesInsightEl, `<i data-lucide="sparkles" style="width: 14px; height: 14px;"></i><span>${todaySalesLines.length.toLocaleString('en-US')} item sales (${todayUnits.toLocaleString('en-US')} units) recorded on ${latestDateStr}.</span>`);
+      if (store.isBackendOnline && latestDateStr) {
+        const sumQs = new URLSearchParams({ date: latestDateStr });
+        if (branchId !== 'all') sumQs.set('branch_id', branchId);
+        fetch(`/api/pos/summary?${sumQs.toString()}`, { cache: 'no-store' })
+          .then(r => r.ok ? r.json() : null)
+          .then(sData => {
+            if (sData && sData.txCount != null && dashSalesInsightEl) {
+              setSafeHtml(dashSalesInsightEl, `<i data-lucide="sparkles" style="width: 14px; height: 14px;"></i><span>${parseInt(sData.txCount).toLocaleString('en-US')} POS transactions (${parseInt(sData.totalUnits || todayUnits).toLocaleString('en-US')} units) recorded on ${latestDateStr}.</span>`);
+              if (typeof lucide !== 'undefined') lucide.createIcons();
+            }
+          }).catch(() => {});
+      }
     }
   }
 
@@ -7058,7 +7078,7 @@ async function renderBakeRecommendations(useCached = false) {
     if (useCached && Array.isArray(window._lastProductionRecs) && window._lastProductionRecs.length > 0) {
       recs = window._lastProductionRecs;
     } else {
-    const activeBranch = (store.getSelectedBranchId() === 'all') ? getDefaultBranchId() : store.getSelectedBranchId();
+    const activeBranch = store.getSelectedBranchId() || 'all';
     const now = new Date();
     const todayStr = now.toISOString().split('T')[0];
 
@@ -7584,7 +7604,7 @@ async function renderRepurposingAlerts(useCached = false) {
     if (useCached && Array.isArray(window._lastEvaluatedBatches) && window._lastEvaluatedBatches.length > 0) {
       evaluatedBatches = window._lastEvaluatedBatches;
     } else {
-    const activeBranch = (store.getSelectedBranchId() === 'all') ? getDefaultBranchId() : store.getSelectedBranchId();
+    const activeBranch = store.getSelectedBranchId() || 'all';
     let batches = [];
 
     // Ensure products and inventory are loaded
@@ -7654,7 +7674,7 @@ async function renderRepurposingAlerts(useCached = false) {
         <div style="text-align: center; padding: 28px; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px;">
           <i data-lucide="package-search" style="width: 36px; height: 36px; color: var(--primary-color); margin-bottom: 8px;"></i>
           <h4 style="margin: 0 0 6px 0; font-size: 0.95rem; color: var(--text-primary); font-weight: 700;">No inventory batches found.</h4>
-          <p style="margin: 0; font-size: 0.82rem; color: var(--text-secondary);">Batch records are automatically synchronized from Lasang inventory management.</p>
+          <p style="margin: 0; font-size: 0.82rem; color: var(--text-secondary);">Batch records are automatically synchronized from active branch inventory management.</p>
         </div>
       `);
       if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -8747,12 +8767,14 @@ function refreshReportsPane() {
   const branchIdStr = store.getSelectedBranchId();
   const branchId = branchIdStr === 'all' ? 'all' : parseInt(branchIdStr);
 
+  const scopedReportProducts = getBranchScopedProducts(branchId);
+
   const reportSalesTbody = document.getElementById("report-sales-tbody");
   if (reportSalesTbody) {
-    const totalPages = Math.ceil(store.products.length / ITEMS_PER_PAGE) || 1;
+    const totalPages = Math.ceil(scopedReportProducts.length / ITEMS_PER_PAGE) || 1;
     if (repSalesCurrentPage > totalPages) repSalesCurrentPage = totalPages;
     const startIndex = (repSalesCurrentPage - 1) * ITEMS_PER_PAGE;
-    const pagedProducts = store.products.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+    const pagedProducts = scopedReportProducts.slice(startIndex, startIndex + ITEMS_PER_PAGE);
 
     setSafeHtml(reportSalesTbody, pagedProducts.map(p => {
       const pSales = store.sales.filter(s => s.productId === p.id && s.date >= startDateStr && s.date <= endDateStr && (branchId === 'all' || s.branchId === branchId));
@@ -8798,10 +8820,10 @@ function refreshReportsPane() {
 
   const reportWasteTbody = document.getElementById("report-waste-tbody");
   if (reportWasteTbody) {
-    const totalPages = Math.ceil(store.products.length / ITEMS_PER_PAGE) || 1;
+    const totalPages = Math.ceil(scopedReportProducts.length / ITEMS_PER_PAGE) || 1;
     if (repWasteCurrentPage > totalPages) repWasteCurrentPage = totalPages;
     const startIndex = (repWasteCurrentPage - 1) * ITEMS_PER_PAGE;
-    const pagedProducts = store.products.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+    const pagedProducts = scopedReportProducts.slice(startIndex, startIndex + ITEMS_PER_PAGE);
 
     setSafeHtml(reportWasteTbody, pagedProducts.map(p => {
       const pWaste = store.waste.filter(w => (w.productId === p.id || w.product_id === p.id) && w.date >= startDateStr && w.date <= endDateStr && (branchId === 'all' || (w.branchId != null ? w.branchId : w.branch_id) === branchId));
@@ -8849,13 +8871,13 @@ function refreshReportsPane() {
 
   const reportEffTbody = document.getElementById("report-efficiency-tbody");
   if (reportEffTbody) {
-    const totalPages = Math.ceil(store.products.length / ITEMS_PER_PAGE) || 1;
+    const totalPages = Math.ceil(scopedReportProducts.length / ITEMS_PER_PAGE) || 1;
     if (repEffCurrentPage > totalPages) repEffCurrentPage = totalPages;
     const startIndex = (repEffCurrentPage - 1) * ITEMS_PER_PAGE;
-    const pagedProducts = store.products.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+    const pagedProducts = scopedReportProducts.slice(startIndex, startIndex + ITEMS_PER_PAGE);
 
     setSafeHtml(reportEffTbody, pagedProducts.map(p => {
-      const pRuns = store.production.filter(pr => pr.productId === p.id && (branchId === 'all' || pr.branchId === branchId));
+      const pRuns = store.production.filter(pr => pr.productId === p.id && (!pr.date || (pr.date >= startDateStr && pr.date <= endDateStr)) && (branchId === 'all' || pr.branchId === branchId));
       const plannedSum = pRuns.reduce((sum, r) => sum + r.planned, 0);
       const actualSum = pRuns.reduce((sum, r) => sum + r.actual, 0);
       const deviation = actualSum - plannedSum;
@@ -10678,7 +10700,8 @@ async function downloadCustomReportPdf() {
     doc.text("1. Sales Performance by Product", margin, currentY);
     currentY += 6;
 
-    const salesTableData = (store.products || []).map(p => {
+    const scopedPdfProducts = getBranchScopedProducts(branchId);
+    const salesTableData = scopedPdfProducts.map(p => {
       const thisProdSales = pSales.filter(s => s.productId === p.id || s.product_id === p.id);
       const units = thisProdSales.reduce((sum, s) => sum + (parseInt(s.qty) || 0), 0);
       const income = units * parseFloat(p.price || 0);
@@ -10713,7 +10736,7 @@ async function downloadCustomReportPdf() {
     doc.text("2. Unsold Spoilage & Waste Loss Analytics", margin, currentY);
     currentY += 6;
 
-    const wasteTableData = (store.products || []).map(p => {
+    const wasteTableData = scopedPdfProducts.map(p => {
       const thisProdWaste = pWaste.filter(w => w.productId === p.id || w.product_id === p.id);
       const units = thisProdWaste.reduce((sum, w) => sum + (parseInt(w.qty) || 0), 0);
       const uCost = parseFloat(p.cost || 15);
@@ -10750,7 +10773,7 @@ async function downloadCustomReportPdf() {
     doc.text("3. Baking Production & Batch Output Efficiency", margin, currentY);
     currentY += 6;
 
-    const effTableData = (store.products || []).map(p => {
+    const effTableData = scopedPdfProducts.map(p => {
       const thisProdBake = pProd.filter(pr => pr.productId === p.id || pr.product_id === p.id);
       const planned = thisProdBake.reduce((sum, pr) => sum + (parseInt(pr.planned) || 0), 0);
       const actual = thisProdBake.reduce((sum, pr) => sum + (parseInt(pr.actual) || 0), 0);
