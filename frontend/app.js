@@ -6537,19 +6537,22 @@ function computeDemandBacktestMetrics({ branchId, category = 'Bread', evalDays =
     qty: dailyTotalsMap[d] || 0
   }));
 
+  const isPaydayDate = (d) => {
+    const dom = parseInt(d.slice(8, 10), 10);
+    return (dom === 15 || dom === 16 || dom === 30 || dom === 31 || dom === 1);
+  };
+
   const evalRows = [];
   const startIdx = fullSeries.length - evalCount;
   for (let i = startIdx; i < fullSeries.length; i++) {
     const train = fullSeries.slice(0, i);
     const target = fullSeries[i];
-    const dom = parseInt(target.date.slice(8, 10), 10);
-    const isPayday = (dom === 15 || dom === 16 || dom === 30 || dom === 31 || dom === 1);
     const sameDow = train.filter(x => x.dow === target.dow);
-    const recentDow = sameDow.slice(-10);
-    const dowMean = recentDow.length > 0
-      ? recentDow.reduce((sum, x) => sum + x.qty, 0) / recentDow.length
+    const recentDow = sameDow.slice(-12);
+    const dowBase = recentDow.length > 0
+      ? recentDow.reduce((sum, x) => sum + (isPaydayDate(x.date) ? x.qty / 1.12 : x.qty), 0) / recentDow.length
       : train.reduce((sum, x) => sum + x.qty, 0) / train.length;
-    const forecast = Math.max(1, Math.round(dowMean * (isPayday ? 1.08 : 1.0)));
+    const forecast = Math.max(1, Math.round(dowBase * (isPaydayDate(target.date) ? 1.12 : 1.0)));
     evalRows.push({ date: target.date, actual: target.qty, forecast });
   }
 
