@@ -520,8 +520,8 @@ async function runLasangSeeder(queryDb) {
 
     // Near-expiry active batches for first 5 breads so Repurposing & Expiry Warning Alerts stay populated
     if (i < 5) {
-      const nearProdDate = '2026-12-12';
-      const nearExpDate = addDays(nearProdDate, Math.max(2, p.shelf_life));
+      const nearExpDate = '2026-12-14';
+      const nearProdDate = addDays(nearExpDate, -Math.max(2, p.shelf_life));
       invRows.push({
         product_id: p.id,
         stock_level: 8,
@@ -532,7 +532,7 @@ async function runLasangSeeder(queryDb) {
         unit: p.unit,
         status: 'In Stock',
         production_time: '05:20:00',
-        expiry_time: '22:00:00'
+        expiry_time: '18:30:00'
       });
     }
   }

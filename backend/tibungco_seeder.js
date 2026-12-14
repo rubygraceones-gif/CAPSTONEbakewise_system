@@ -501,8 +501,8 @@ async function runTibungcoSeeder(queryDb) {
 
     // Near-expiry active batches for first 4 breads so Repurposing & Expiry Warning Alerts stay populated
     if (i < 4) {
-      const nearProdDate = '2026-12-12';
-      const nearExpDate = addDays(nearProdDate, Math.max(2, p.shelf_life));
+      const nearExpDate = '2026-12-14';
+      const nearProdDate = addDays(nearExpDate, -Math.max(2, p.shelf_life));
       invRows.push({
         product_id: p.id,
         stock_level: 6,
@@ -513,7 +513,7 @@ async function runTibungcoSeeder(queryDb) {
         unit: p.unit,
         status: 'In Stock',
         production_time: '05:25:00',
-        expiry_time: '22:00:00'
+        expiry_time: '18:30:00'
       });
     }
   }
