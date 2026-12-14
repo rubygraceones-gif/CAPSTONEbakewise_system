@@ -48,6 +48,19 @@ function getPhilippineNow() {
   };
 }
 
+function parsePhTimeMs(dateStr, timeStr = '00:00:00') {
+  if (!dateStr) return NaN;
+  const cleanDate = String(dateStr).split('T')[0].trim();
+  const cleanTime = String(timeStr || '00:00:00').trim().slice(0, 8);
+  return new Date(`${cleanDate}T${cleanTime}+08:00`).getTime();
+}
+
+function addPhDaysDateStr(baseDateStr, days) {
+  const baseMs = parsePhTimeMs(baseDateStr, '12:00:00');
+  if (isNaN(baseMs)) return baseDateStr;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date(baseMs + days * 86400000));
+}
+
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -1845,8 +1858,9 @@ app.post('/api/products', async (req, res) => {
     const initQty = parseInt(initial_stock) || 0;
     if (initQty > 0) {
       const activeBranchId = targetBranchId || (await queryDb("SELECT id FROM bw_branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")).rows[0]?.id || 212;
-      const todayStr = new Date().toISOString().split('T')[0];
-      const expDateStr = new Date(Date.now() + shelfDays * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+      const phNowInit = getPhilippineNow();
+      const todayStr = phNowInit.date;
+      const expDateStr = addPhDaysDateStr(todayStr, shelfDays);
 
       await queryDb(
         `INSERT INTO bw_inventory (product_id, stock_level, production_date, expiry_date, branch_id, unit, status)
@@ -2626,7 +2640,7 @@ app.post('/api/repurpose', async (req, res) => {
         const bRow = batchCheck.rows[0];
         const expDate = bRow.expiry_date ? String(bRow.expiry_date).split('T')[0] : '';
         const expTime = bRow.expiry_time || '18:00:00';
-        if (expDate && new Date(`${expDate}T${expTime}`) <= new Date(phNow.datetime)) {
+        if (expDate && parsePhTimeMs(expDate, expTime) <= Date.now()) {
           return res.status(400).json({ error: "Food Safety Violation: Expired batches cannot be repurposed under bakery food-safety regulations." });
         }
         if (bRow.status === 'Expired' || bRow.status === 'Spoiled' || bRow.status === 'Damaged') {
@@ -2818,8 +2832,8 @@ app.get('/api/inventory/batches', async (req, res) => {
       const cleanCodeDate = prodDateStr.replace(/-/g, '');
       const batchCode = row.batch_id || `BAT-B${row.branch_id}-${row.product_id}-${cleanCodeDate}`;
 
-      const prodTime = new Date(`${prodDateStr}T${row.production_time || '06:00:00'}`).getTime();
-      const expTime = new Date(`${expDateStr}T${row.expiry_time || '18:00:00'}`).getTime();
+      const prodTime = parsePhTimeMs(prodDateStr, row.production_time || '06:00:00');
+      const expTime = parsePhTimeMs(expDateStr, row.expiry_time || '18:00:00');
       const totalLife = Math.max(1, expTime - prodTime);
       const remaining = Math.max(0, expTime - nowTime);
       const degradation = Math.max(0, Math.min(100, Math.round(((totalLife - remaining) / totalLife) * 100)));
@@ -2937,8 +2951,8 @@ app.get('/api/inventory', async (req, res) => {
     const enrichedRows = (result.rows || []).map(row => {
       const prodDateStr = toCleanDateStr(row.production_date) || '2026-10-14';
       const expDateStr = toCleanDateStr(row.expiry_date) || '2026-10-16';
-      const prodTime = new Date(`${prodDateStr}T${row.production_time || '00:00:00'}`).getTime();
-      const expTime = new Date(`${expDateStr}T${row.expiry_time || '23:59:59'}`).getTime();
+      const prodTime = parsePhTimeMs(prodDateStr, row.production_time || '00:00:00');
+      const expTime = parsePhTimeMs(expDateStr, row.expiry_time || '23:59:59');
       const now = Date.now();
 
       let degradationPercent = 0;
@@ -3001,7 +3015,7 @@ app.post('/api/inventory', async (req, res) => {
   const qty = parseInt(stock_level);
   const phNow = getPhilippineNow();
   const prodDate = production_date || phNow.date;
-  const expDate = expiry_date || new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  const expDate = expiry_date || addPhDaysDateStr(phNow.date, 2);
   const prodTime = production_time || phNow.time;
   const expTime = expiry_time || '18:00:00';
   const invCreatedAt = phNow.datetime;

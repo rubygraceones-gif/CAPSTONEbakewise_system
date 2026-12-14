@@ -672,6 +672,7 @@ class BakeWiseStore {
           this.save("bakewise_v2_waste", this._waste);
         }
 
+        window._lastBackendSyncAt = Date.now();
         this.commitAll();
         return true;
       }
@@ -1774,6 +1775,10 @@ function navigateToPane(paneId) {
   else if (paneId === "pane-reports") refreshReportsPane();
   else if (paneId === "pane-admin-users") refreshAdminUsersPane();
   else if (paneId === "pane-admin-branches") refreshAdminBranchesPane();
+
+  if (store && store.isBackendOnline && (Date.now() - (window._lastBackendSyncAt || 0) > 3000)) {
+    store.syncWithBackend().catch(() => {});
+  }
 }
 window.navigateToPane = navigateToPane;
 
@@ -1842,7 +1847,8 @@ let bgSyncTimer = null;
 function startRealtimeSync() {
   if (bgSyncTimer) clearInterval(bgSyncTimer);
   bgSyncTimer = setInterval(async () => {
-    if (store.currentUser && store.isBackendOnline && !document.hidden) {
+    const openModal = document.querySelector('.modal-dialog[style*="display: block"]');
+    if (store.currentUser && store.isBackendOnline && !document.hidden && !openModal) {
       await store.syncWithBackend();
     }
   }, 12000); // Live background sync interval
@@ -4232,8 +4238,12 @@ async function refreshSalesPane() {
   if (store && store.isBackendOnline) {
     try {
       await store.syncWithBackend();
-      renderPosProducts();
-      updatePosCartUI();
+      if (currentPosTab === 'history') {
+        await refreshPosHistory();
+      } else {
+        renderPosProducts();
+        updatePosCartUI();
+      }
     } catch(e) {}
   }
 }
@@ -7106,7 +7116,7 @@ async function renderBakeRecommendations(useCached = false) {
     } else {
     const activeBranch = store.getSelectedBranchId() || 'all';
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
+    const todayStr = formatLocalDate(now);
 
     // Ensure products are available
     if (!store.products || store.products.length === 0) {
@@ -7430,7 +7440,7 @@ function openScheduleProductionModal(productId, recommendedQty, unit, productNam
   // Set default target date to tomorrow
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
-  const tomorrowStr = tomorrow.toISOString().split('T')[0];
+  const tomorrowStr = formatLocalDate(tomorrow);
   const dateInput = document.getElementById("sched-date-input");
   dateInput.value = tomorrowStr;
 
@@ -10115,7 +10125,7 @@ function setupShelfLifeModule() {
   // Set default date to today
   if (dateInput && !dateInput.value) {
     const today = new Date();
-    dateInput.value = today.toISOString().split('T')[0];
+    dateInput.value = formatLocalDate(today);
   }
 
   // Live Prediction Engine with Full Validation & Persistence
@@ -10483,7 +10493,7 @@ window.addEventListener('afterprint', () => {
 function exportCustomReportToCsv() {
   const activeBranchName = store.getCurrentBranchName ? store.getCurrentBranchName() : 'Network Wide';
   const now = new Date();
-  const dateStr = now.toISOString().split('T')[0];
+  const dateStr = formatLocalDate(now);
 
   let csvContent = "";
   csvContent += "ROSE BAKESHOP x BAKEWISE ENTERPRISE MANAGEMENT REPORT\r\n";
