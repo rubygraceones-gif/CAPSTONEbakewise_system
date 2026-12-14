@@ -7,7 +7,7 @@
  */
 
 const { generateDayTimes } = require('./auto_seeder');
-const { generateDayWasteRows, createMixedRng, getDemandFactor } = require('./waste_seeder_helper');
+const { generateDayWasteRows, createMixedRng, getDemandFactor, generateMorningTimes } = require('./waste_seeder_helper');
 
 const TIBUNGCO_PRODUCTS = [
   // Breads & Loaves (9)
@@ -74,10 +74,10 @@ function addDays(dateStr, days) {
 }
 
 function getDateRange() {
-  // October 1, 2025 to December 7, 2026 (433 calendar days)
+  // October 1, 2025 to December 14, 2026 (440 calendar days)
   const dates = [];
   const cur = new Date('2025-10-01T00:00:00Z');
-  const end = new Date('2026-12-07T00:00:00Z');
+  const end = new Date('2026-12-14T00:00:00Z');
   while (cur <= end) {
     const y = cur.getUTCFullYear();
     const m = String(cur.getUTCMonth() + 1).padStart(2, '0');
@@ -90,7 +90,7 @@ function getDateRange() {
 
 async function runTibungcoSeeder(queryDb) {
   console.log('========================================================================');
-  console.log('TIBUNGCO SEEDER: 36 ROSE BAKESHOP PRODUCTS (Oct 1, 2025 - Dec 7, 2026)');
+  console.log('TIBUNGCO SEEDER: 36 ROSE BAKESHOP PRODUCTS (Oct 1, 2025 - Dec 14, 2026 09:48)');
   console.log('========================================================================');
 
   // 1. Resolve Tibungco branch
@@ -218,17 +218,24 @@ async function runTibungcoSeeder(queryDb) {
       if (txCount < minDaily) minDaily = txCount;
       if (txCount > maxDaily) maxDaily = txCount;
 
-      const dayTimes = generateDayTimes((dayIdx % 31) + 40, txCount);
+      const isCutoffDay = (dateStr === '2026-12-14');
+      const dayTimes = isCutoffDay
+        ? generateMorningTimes(dayIdx + 17, txCount, '09:48:00')
+        : generateDayTimes((dayIdx % 31) + 40, txCount);
 
-      const prodMin = 15 + ((dayIdx * 7 + 9) % 30);
+      const prodMin = 10 + ((dayIdx * 7 + 9) % 25);
       const prodSec = (dayIdx * 17 + 11) % 60;
       const prodTimeStr = `05:${String(prodMin).padStart(2, '0')}:${String(prodSec).padStart(2, '0')}`;
       const expMin = 15 + ((dayIdx * 13 + 7) % 40);
       const expTimeStr = `18:${String(expMin).padStart(2, '0')}:00`;
       const wasteMin = 20 + ((dayIdx * 9 + 5) % 35);
-      const wasteTimeStr = `19:${String(wasteMin).padStart(2, '0')}:00`;
+      const wasteTimeStr = isCutoffDay
+        ? `09:${String(32 + (dayIdx % 10)).padStart(2, '0')}:00`
+        : `19:${String(wasteMin).padStart(2, '0')}:00`;
       const movMin = 40 + ((dayIdx * 5 + 3) % 18);
-      const movTimeStr = `20:${String(movMin).padStart(2, '0')}:00`;
+      const movTimeStr = isCutoffDay
+        ? `09:${String(44 + (dayIdx % 3)).padStart(2, '0')}:00`
+        : `20:${String(movMin).padStart(2, '0')}:00`;
 
       const daySoldByProduct = {};
       let dayRevenue = 0;
@@ -399,7 +406,7 @@ async function runTibungcoSeeder(queryDb) {
           quantity: 4,
           target_recipe: rp.repurpose || 'Bread Crumbs',
           branch_id: branchId,
-          timestamp: `${dateStr} 16:30:00`
+          timestamp: isCutoffDay ? `${dateStr} 09:39:00` : `${dateStr} 16:30:00`
         });
       }
 
@@ -469,11 +476,11 @@ async function runTibungcoSeeder(queryDb) {
     }
   }
 
-  // 5. Seed active current inventory batches in bw_inventory for ALL 36 Tibungco products (Dec 5 - Dec 7, 2026)
+  // 5. Seed active current inventory batches in bw_inventory for ALL 36 Tibungco products (Dec 12 - Dec 14, 2026)
   const invRows = [];
   for (let i = 0; i < TIBUNGCO_PRODUCTS.length; i++) {
     const p = TIBUNGCO_PRODUCTS[i];
-    const freshProdDate = (p.shelf_life <= 2) ? '2026-12-06' : '2026-12-05';
+    const freshProdDate = (p.shelf_life <= 2) ? '2026-12-14' : '2026-12-13';
     const freshExpDate = addDays(freshProdDate, p.shelf_life);
     const baseStock = p.category === 'Cakes'
       ? (p.price >= 500 ? 6 : 10)
@@ -494,7 +501,7 @@ async function runTibungcoSeeder(queryDb) {
 
     // Near-expiry active batches for first 4 breads so Repurposing & Expiry Warning Alerts stay populated
     if (i < 4) {
-      const nearProdDate = '2026-12-04';
+      const nearProdDate = '2026-12-12';
       const nearExpDate = addDays(nearProdDate, Math.max(2, p.shelf_life));
       invRows.push({
         product_id: p.id,
@@ -523,7 +530,7 @@ async function runTibungcoSeeder(queryDb) {
     branch: { id: branchId, name: branchName },
     cashier: cashierName,
     baker: bakerName,
-    dateRange: '2025-10-01 to 2026-12-07',
+    dateRange: '2025-10-01 to 2026-12-14 09:48:00',
     daysSeeded: dates.length,
     productsSeeded: TIBUNGCO_PRODUCTS.length,
     totalTransactions,

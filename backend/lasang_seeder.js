@@ -7,7 +7,7 @@
  */
 
 const { generateDayTimes } = require('./auto_seeder');
-const { generateDayWasteRows, createMixedRng, getDemandFactor } = require('./waste_seeder_helper');
+const { generateDayWasteRows, createMixedRng, getDemandFactor, generateMorningTimes } = require('./waste_seeder_helper');
 
 const LASANG_PRODUCTS = [
   // Daily Breads & Loaves (11)
@@ -81,10 +81,10 @@ function addDays(dateStr, days) {
 }
 
 function getLasangDateRange() {
-  // October 1, 2025 to December 7, 2026 (433 calendar days)
+  // October 1, 2025 to December 14, 2026 (440 calendar days)
   const dates = [];
   const cur = new Date('2025-10-01T00:00:00Z');
-  const end = new Date('2026-12-07T00:00:00Z');
+  const end = new Date('2026-12-14T00:00:00Z');
   while (cur <= end) {
     const y = cur.getUTCFullYear();
     const m = String(cur.getUTCMonth() + 1).padStart(2, '0');
@@ -97,7 +97,7 @@ function getLasangDateRange() {
 
 async function runLasangSeeder(queryDb) {
   console.log('========================================================================');
-  console.log('LASANG SEEDER: 43 ROSE BAKESHOP PRODUCTS (Oct 1, 2025 - Dec 7, 2026)');
+  console.log('LASANG SEEDER: 43 ROSE BAKESHOP PRODUCTS (Oct 1, 2025 - Dec 14, 2026 09:48)');
   console.log('========================================================================');
 
   // 1. Resolve Lasang branch
@@ -234,17 +234,24 @@ async function runLasangSeeder(queryDb) {
       if (txCount < minDaily) minDaily = txCount;
       if (txCount > maxDaily) maxDaily = txCount;
 
-      const dayTimes = generateDayTimes((dayIdx % 31) + 10, txCount);
+      const isCutoffDay = (dateStr === '2026-12-14');
+      const dayTimes = isCutoffDay
+        ? generateMorningTimes(dayIdx, txCount, '09:48:00')
+        : generateDayTimes((dayIdx % 31) + 10, txCount);
 
-      const prodMin = 12 + ((dayIdx * 7 + 5) % 30);
+      const prodMin = 8 + ((dayIdx * 7 + 5) % 25);
       const prodSec = (dayIdx * 19 + 3) % 60;
       const prodTimeStr = `05:${String(prodMin).padStart(2, '0')}:${String(prodSec).padStart(2, '0')}`;
       const expMin = 10 + ((dayIdx * 11 + 9) % 45);
       const expTimeStr = `18:${String(expMin).padStart(2, '0')}:00`;
       const wasteMin = 15 + ((dayIdx * 9 + 7) % 40);
-      const wasteTimeStr = `19:${String(wasteMin).padStart(2, '0')}:00`;
+      const wasteTimeStr = isCutoffDay
+        ? `09:${String(30 + (dayIdx % 12)).padStart(2, '0')}:00`
+        : `19:${String(wasteMin).padStart(2, '0')}:00`;
       const movMin = 42 + ((dayIdx * 5 + 1) % 16);
-      const movTimeStr = `20:${String(movMin).padStart(2, '0')}:00`;
+      const movTimeStr = isCutoffDay
+        ? `09:${String(43 + (dayIdx % 4)).padStart(2, '0')}:00`
+        : `20:${String(movMin).padStart(2, '0')}:00`;
 
       const daySoldByProduct = {};
       let dayRevenue = 0;
@@ -417,7 +424,7 @@ async function runLasangSeeder(queryDb) {
           quantity: 6,
           target_recipe: rp.repurpose || 'Bread Crumbs',
           branch_id: branchId,
-          timestamp: `${dateStr} 16:25:00`
+          timestamp: isCutoffDay ? `${dateStr} 09:38:00` : `${dateStr} 16:25:00`
         });
       }
 
@@ -488,11 +495,11 @@ async function runLasangSeeder(queryDb) {
     }
   }
 
-  // 6. Seed active current inventory batches in bw_inventory for ALL 43 Lasang products (Dec 5 - Dec 7, 2026)
+  // 6. Seed active current inventory batches in bw_inventory for ALL 43 Lasang products (Dec 12 - Dec 14, 2026)
   const invRows = [];
   for (let i = 0; i < LASANG_PRODUCTS.length; i++) {
     const p = LASANG_PRODUCTS[i];
-    const freshProdDate = (p.shelf_life <= 2) ? '2026-12-06' : '2026-12-05';
+    const freshProdDate = (p.shelf_life <= 2) ? '2026-12-14' : '2026-12-13';
     const freshExpDate = addDays(freshProdDate, p.shelf_life);
     const baseStock = p.category === 'Cakes'
       ? (p.price >= 500 ? 8 : 12)
@@ -513,7 +520,7 @@ async function runLasangSeeder(queryDb) {
 
     // Near-expiry active batches for first 5 breads so Repurposing & Expiry Warning Alerts stay populated
     if (i < 5) {
-      const nearProdDate = '2026-12-04';
+      const nearProdDate = '2026-12-12';
       const nearExpDate = addDays(nearProdDate, Math.max(2, p.shelf_life));
       invRows.push({
         product_id: p.id,
@@ -542,7 +549,7 @@ async function runLasangSeeder(queryDb) {
     branch: { id: branchId, name: branchName },
     cashier: cashierName,
     baker: bakerName,
-    dateRange: '2025-10-01 to 2026-12-07',
+    dateRange: '2025-10-01 to 2026-12-14 09:48:00',
     daysSeeded: dates.length,
     productsSeeded: LASANG_PRODUCTS.length,
     totalTransactions,

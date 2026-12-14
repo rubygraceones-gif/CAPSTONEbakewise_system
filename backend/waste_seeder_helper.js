@@ -171,4 +171,42 @@ function generateDayWasteRows({ products, branchId, dateStr, dayIdx, dayRevenue,
   return { rows, dayWastedByProduct, totalWasteCost };
 }
 
-module.exports = { generateDayWasteRows, createMixedRng, getDemandFactor };
+function generateMorningTimes(dayIdx, count, cutoffHhMmSs = '09:48:00') {
+  const [ch, cm, cs] = cutoffHhMmSs.split(':').map(Number);
+  const cutoffSec = (ch * 3600) + (cm * 60) + (cs || 0);
+  const maxAllowedSec = Math.max(6 * 3600, cutoffSec - 10); // strictly before cutoff (e.g. <= 09:47:50)
+  const startSec = (5 * 3600) + (6 * 60) + ((dayIdx * 37) % 90);
+  const totalSpan = Math.max(count * 2, maxAllowedSec - startSec);
+
+  const weights = [];
+  for (let i = 0; i < count - 1; i++) {
+    const frac = i / Math.max(1, count - 1);
+    const hour = (startSec + frac * totalSpan) / 3600;
+    const density = (hour >= 6.5 && hour <= 9.0) ? 1.8 : 1.0;
+    const pseudo = ((dayIdx * 521 + (i + 1) * 293) % 1000) / 1000.0;
+    weights.push((1.0 / density) * (0.75 + 0.5 * pseudo));
+  }
+  const sumW = weights.reduce((a, b) => a + b, 0) || 1;
+  const fmt = (sec) => {
+    const clamped = Math.min(maxAllowedSec, Math.max(startSec, Math.round(sec)));
+    const h = Math.floor(clamped / 3600);
+    const m = Math.floor((clamped % 3600) / 60);
+    const s = clamped % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const times = [fmt(startSec)];
+  let cur = startSec;
+  let lastSec = startSec;
+  for (let i = 0; i < weights.length; i++) {
+    cur += (weights[i] / sumW) * totalSpan;
+    let rounded = Math.round(cur);
+    if (rounded <= lastSec) rounded = lastSec + 1;
+    if (rounded > maxAllowedSec) rounded = maxAllowedSec;
+    lastSec = rounded;
+    times.push(fmt(rounded));
+  }
+  return times;
+}
+
+module.exports = { generateDayWasteRows, createMixedRng, getDemandFactor, generateMorningTimes };
