@@ -55,11 +55,11 @@ function generateDayWasteRows({ products, branchId, dateStr, dayIdx, dayRevenue,
   const breadsAndPastries = products.filter(p => p.category === 'Bread' || p.category === 'Pastries');
 
   if (isPreAiEra) {
-    // Synchronized spike cadence so individual branches and All Branches show waste > income sometimes
-    const isSpikeDay = (dayIdx % 6 === 2) || (dayIdx % 17 === 5);
+    // Synchronized spike cadence (~2 days/month) so individual branches and All Branches show waste > income sometimes while keeping annual Net Profit positive
+    const isSpikeDay = (dayIdx % 14 === 5);
     const ratio = isSpikeDay
-      ? (1.12 + rng() * 0.28) // 112% - 140% of daily income (exceeds income)
-      : (0.28 + rng() * 0.34); // 28% - 62% of daily income (high pre-AI waste)
+      ? (1.08 + rng() * 0.14) // 108% - 122% of daily income (exceeds income)
+      : (0.13 + rng() * 0.09); // 13% - 22% of daily income (high pre-AI baseline waste)
     const targetCost = dayRevenue * ratio;
 
     // Pick 4 to 6 varied products (include high-cost items on spike days to keep unit counts realistic)
@@ -125,8 +125,8 @@ function generateDayWasteRows({ products, branchId, dateStr, dayIdx, dayRevenue,
       }
     }
   } else {
-    // AI prediction era (2026-10-15 to 2026-12-07): limited but non-zero waste (~2.5% - 5.7% of daily income)
-    const ratio = 0.025 + rng() * 0.032;
+    // AI prediction era (2026-10-15 to 2026-12-14): limited but non-zero waste (~2.5% - 4.5% of daily income)
+    const ratio = 0.025 + rng() * 0.020;
     const targetCost = Math.max(120, dayRevenue * ratio);
     const numRows = rng() < 0.45 ? 2 : 3;
 
